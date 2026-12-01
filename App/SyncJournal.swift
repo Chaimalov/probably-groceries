@@ -34,6 +34,7 @@ struct SyncJournal: Codable {
         for deferral in data.deferrals {
             insert(deferral, key: "deferral_\(deferral.listID.uuidString)_\(deferral.productID.uuidString)")
         }
+        for entry in data.aisleMemory { insert(entry, key: entry.recordKey) }
         for batch in data.decisionBatches { insert(batch, key: "decision_\(batch.listID.uuidString)") }
         return records
     }
@@ -119,6 +120,13 @@ struct SyncJournal: Codable {
                 data.deferrals.append(value)
             } else if revision.payload == nil {
                 data.deferrals.removeAll { key == "deferral_\($0.listID.uuidString)_\($0.productID.uuidString)" }
+            } else { return false }
+        } else if key.hasPrefix("aisle_") {
+            if let entry = decode(GroceryAisleMemory.Entry.self), entry.recordKey == key {
+                data.aisleMemory.removeAll { $0.recordKey == key }
+                data.aisleMemory.append(entry)
+            } else if revision.payload == nil {
+                data.aisleMemory.removeAll { $0.recordKey == key }
             } else { return false }
         } else if key.hasPrefix("decision_") {
             if let value = decode(GroceryDecisionBatch.self), key == "decision_\(value.listID.uuidString)" {

@@ -236,26 +236,38 @@ struct GroceryAisleMemory: Codable, Hashable {
     var source: Source
     var version = 1
 
+    struct Entry: Codable, Hashable {
+        let listID: UUID
+        let productID: UUID
+        let observation: GroceryAisleMemory
+
+        var recordKey: String { "aisle_\(listID.uuidString)_\(productID.uuidString)" }
+    }
+
     static func record(_ observations: [(UUID, Self)], listID: UUID, in data: inout ShoppingData) {
-        guard let index = data.lists.firstIndex(where: { $0.id == listID }) else { return }
-        var memory = data.lists[index].aisleMemory ?? [:]
+        guard data.lists.contains(where: { $0.id == listID }) else { return }
         for (productID, observation) in observations {
-            let key = productID.uuidString
-            if let existing = memory[key], existing.recordedAt > observation.recordedAt { continue }
-            memory[key] = observation
+            let entry = Entry(listID: listID, productID: productID, observation: observation)
+            if let index = data.aisleMemory.firstIndex(where: { $0.recordKey == entry.recordKey }) {
+                if data.aisleMemory[index].observation.recordedAt <= observation.recordedAt {
+                    data.aisleMemory[index] = entry
+                }
+            } else {
+                data.aisleMemory.append(entry)
+            }
         }
-        let retained = memory.sorted {
-            ($0.value.recordedAt, $0.key) > ($1.value.recordedAt, $1.key)
-        }.prefix(100)
-        data.lists[index].aisleMemory = Dictionary(uniqueKeysWithValues: retained.map { ($0.key, $0.value) })
     }
 
     static func relevant(productIDs: Set<UUID>, listID: UUID, in data: ShoppingData, now: Date) -> [Self] {
-        guard let memory = data.lists.first(where: { $0.id == listID })?.aisleMemory else { return [] }
+        guard data.lists.contains(where: { $0.id == listID }) else { return [] }
+        let memory = Dictionary(data.aisleMemory.lazy.filter { $0.listID == listID }
+            .map { ($0.productID, $0.observation) }, uniquingKeysWith: { first, last in
+                first.recordedAt >= last.recordedAt ? first : last
+            })
         let sections = Set(data.sectionNames(in: listID))
         let cutoff = now.addingTimeInterval(-180 * 86400)
         return data.products.compactMap { product -> Self? in
-            guard productIDs.contains(product.id), let observation = memory[product.id.uuidString],
+            guard productIDs.contains(product.id), let observation = memory[product.id],
                   observation.version == 1, observation.productName == product.name,
                   observation.recordedAt >= cutoff, observation.recordedAt <= now,
                   sections.contains(observation.section) else { return nil }

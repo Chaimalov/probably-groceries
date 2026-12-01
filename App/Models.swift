@@ -20,9 +20,8 @@ struct ShoppingList: Codable, Identifiable, Hashable {
     var sectionStyles: [String: SectionAppearance]? = nil
     var sectionAliases: [String: String]? = nil
     var decisionRecommendations: Bool? = nil
-    var aisleMemory: [String: GroceryAisleMemory]? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, sections, tintName, symbolName, sectionStyles, sectionAliases, decisionRecommendations, aisleMemory }
+    enum CodingKeys: String, CodingKey { case id, name, sections, tintName, symbolName, sectionStyles, sectionAliases, decisionRecommendations }
     init(id: UUID, name: String, sections: [String] = [], tintName: String = "green", symbolName: String = "cart") {
         self.id = id; self.name = name; self.sections = sections
         self.tintName = tintName; self.symbolName = symbolName
@@ -37,7 +36,6 @@ struct ShoppingList: Codable, Identifiable, Hashable {
         sectionStyles = try c.decodeIfPresent([String: SectionAppearance].self, forKey: .sectionStyles)
         sectionAliases = try c.decodeIfPresent([String: String].self, forKey: .sectionAliases)
         decisionRecommendations = try c.decodeIfPresent(Bool.self, forKey: .decisionRecommendations)
-        aisleMemory = try c.decodeIfPresent([String: GroceryAisleMemory].self, forKey: .aisleMemory)
     }
 }
 
@@ -165,8 +163,9 @@ struct ShoppingData: Codable {
     var voiceReceipts: [GroceryCapture.Receipt] = []
     var watchReceipts: [UUID] = []
     var decisionBatches: [GroceryDecisionBatch] = []
+    var aisleMemory: [GroceryAisleMemory.Entry] = []
 
-    enum CodingKeys: String, CodingKey { case lists, products, items, purchases, deferrals, confirmedDrafts, watchReceipts, decisionBatches, voiceReceipts }
+    enum CodingKeys: String, CodingKey { case lists, products, items, purchases, deferrals, confirmedDrafts, watchReceipts, decisionBatches, voiceReceipts, aisleMemory }
     init(lists: [ShoppingList] = [ShoppingList(id: ShoppingList.defaultID, name: "קניות")],
          products: [Product] = [], items: [ShoppingItem] = [],
          purchases: [Purchase] = [], deferrals: [Deferral] = []) {
@@ -185,6 +184,7 @@ struct ShoppingData: Codable {
         voiceReceipts = try c.decodeIfPresent([GroceryCapture.Receipt].self, forKey: .voiceReceipts) ?? []
         watchReceipts = try c.decodeIfPresent([UUID].self, forKey: .watchReceipts) ?? []
         decisionBatches = try c.decodeIfPresent([GroceryDecisionBatch].self, forKey: .decisionBatches) ?? []
+        aisleMemory = try c.decodeIfPresent([GroceryAisleMemory.Entry].self, forKey: .aisleMemory) ?? []
     }
 }
 

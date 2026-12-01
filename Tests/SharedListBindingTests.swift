@@ -83,7 +83,8 @@ final class SharedListBindingTests: XCTestCase {
         XCTAssertTrue(GrocerySectionDecision.apply([decision], listID: listID, to: &source, now: now))
         var sending = SyncJournal(), receiving = SyncJournal(), replica = before
         sending.recordChanges(from: before, to: source, at: now)
-        let key = "list_\(listID.uuidString)"
+        let key = "aisle_\(listID.uuidString)_\(product.id.uuidString)"
+        XCTAssertNil(sending.revisions["list_\(listID.uuidString)"])
         let revision = try XCTUnwrap(sending.revisions[key])
         XCTAssertTrue(SharedListBinding.keys(in: source, listID: listID).contains(key))
         XCTAssertFalse(SharedListBinding.keys(in: source, listID: otherID).contains(key))
@@ -94,6 +95,29 @@ final class SharedListBindingTests: XCTestCase {
         XCTAssertTrue(GroceryAisleMemory.relevant(productIDs: [product.id], listID: otherID, in: replica, now: now).isEmpty)
         replica.products[0].name = "חסה קפואה"
         XCTAssertTrue(GroceryAisleMemory.relevant(productIDs: [product.id], listID: listID, in: replica, now: now).isEmpty)
+    }
+
+    func testConcurrentAisleChoicesForDifferentProductsSurviveSync() {
+        let listID = ShoppingList.defaultID
+        let first = Product(id: UUID(), name: "חסה", usualQuantity: 1)
+        let second = Product(id: UUID(), name: "לחם", usualQuantity: 1)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let list = ShoppingList(id: listID, name: "קניות", sections: ["ירקות", "מאפייה"])
+        let initial = ShoppingData(lists: [list], products: [first, second])
+        var ownerData = initial, partnerData = initial
+        var owner = SyncJournal(), partner = SyncJournal()
+        GroceryAisleMemory.record([(first.id, GroceryAisleMemory(productName: first.name,
+            section: "ירקות", recordedAt: now, source: .manualMove))], listID: listID, in: &ownerData)
+        GroceryAisleMemory.record([(second.id, GroceryAisleMemory(productName: second.name,
+            section: "מאפייה", recordedAt: now, source: .reviewedSuggestion))], listID: listID, in: &partnerData)
+        partnerData.lists[0].sections.reverse()
+        owner.recordChanges(from: initial, to: ownerData, at: now)
+        partner.recordChanges(from: initial, to: partnerData, at: now)
+        for revision in partner.revisions.values { _ = owner.merge(revision, into: &ownerData) }
+        for revision in owner.revisions.values { _ = partner.merge(revision, into: &partnerData) }
+        XCTAssertEqual(Set(ownerData.aisleMemory), Set(partnerData.aisleMemory))
+        XCTAssertEqual(ownerData.aisleMemory.count, 2)
+        XCTAssertEqual(ownerData.lists[0].sections, ["מאפייה", "ירקות"])
     }
 
     func testDeletedRecordsKeepSharedRoutingAcrossRestart() throws {

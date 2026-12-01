@@ -179,6 +179,7 @@ final class ShoppingStore: ObservableObject {
         data.items.removeAll { $0.listID == id }
         data.purchases.removeAll { $0.listID == id }
         data.deferrals.removeAll { $0.listID == id }
+        data.aisleMemory.removeAll { $0.listID == id }
         data.decisionBatches.removeAll { $0.listID == id }
         data.lists.removeAll { $0.id == id }
         if data.lists.isEmpty {
