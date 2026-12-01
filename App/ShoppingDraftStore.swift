@@ -12,12 +12,20 @@ extension ShoppingStore {
         }
         let service = GroceryDecisionService.shared
         var outcomes: [UUID: String] = [:]
-        for list in data.lists { outcomes[list.id] = service.diagnostic(for: list.id) }
+        let now = Date.now
+        var cacheValidity: [UUID: Bool] = [:]
+        var attempts: [UUID: PredictionDiagnostics.Attempt] = [:]
+        for list in data.lists {
+            outcomes[list.id] = service.diagnostic(for: list.id)
+            attempts[list.id] = service.latestAttempt(for: list.id)
+            let context = GroceryDecisionContext(data: data, listID: list.id, now: now)
+            cacheValidity[list.id] = service.cachedBatch(in: data, listID: list.id, context: context, now: now) != nil
+        }
         outcomes[selectedListID] = outcomes[selectedListID] ?? service.status(for: self)
-        return PredictionDiagnostics(data: data, selectedListID: selectedListID, drafts: drafts,
+        return PredictionDiagnostics(data: data, selectedListID: selectedListID, drafts: drafts, now: now,
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             buildNumber: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
-            storageError: storageError, outcomes: outcomes)
+            storageError: storageError, outcomes: outcomes, cacheValidity: cacheValidity, attempts: attempts)
     }
 
     func shoppingDraft() -> ShoppingDraft {

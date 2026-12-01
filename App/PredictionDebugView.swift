@@ -42,6 +42,17 @@ struct PredictionDebugView: View {
                         } else {
                             Text("אין תוצאה שמורה")
                         }
+                        switch evaluation.cacheState {
+                        case .stale:
+                            Text("התוצאה השמורה כבר לא בתוקף").foregroundStyle(.secondary)
+                        case .suppressed:
+                            Text("אין המלצות להצגה אחרי סינון").foregroundStyle(.secondary)
+                        case .displayable:
+                            if let count = evaluation.eligibleCachedRecommendationCount {
+                                Text("\(count) המלצות זמינות להצגה")
+                            }
+                        default: EmptyView()
+                        }
                         if let outcome = evaluation.lastOutcome {
                             Text(outcome).foregroundStyle(.secondary)
                         }

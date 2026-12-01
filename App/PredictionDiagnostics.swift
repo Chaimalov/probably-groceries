@@ -7,9 +7,33 @@ struct PredictionDiagnostics: Encodable {
         let productsInHistory: Int
         let eligibleProducts: Int
         let cachedRecommendationCount: Int?
+        let cachedRecommendationProductIDs: [UUID]?
+        let eligibleCachedRecommendationCount: Int?
+        let cacheState: CacheState
+        let attempt: Attempt?
         let provider: GroceryDecisionProvider?
         let batchGeneratedAt: Date?
         let lastOutcome: String?
+    }
+
+    enum CacheState: String, Encodable {
+        case missing, unverified, stale, empty, suppressed, displayable
+    }
+
+    struct Attempt: Encodable {
+        enum Result: String, Encodable {
+            case providerFailed, invalidOutput, superseded, persistenceFailed, savedEmpty, savedRecommendations
+        }
+
+        let trigger: String
+        let provider: GroceryDecisionProvider
+        let model: String
+        let contractVersion: Int
+        let requestCount: Int
+        let requestBytes: Int
+        let elapsedSeconds: TimeInterval
+        let result: Result
+        let returnedCount: Int?
     }
 
     struct DraftSummary: Encodable {
@@ -26,7 +50,7 @@ struct PredictionDiagnostics: Encodable {
         let entries: [Entry]
     }
 
-    let schemaVersion = 2
+    let schemaVersion = 3
     let generatedAt: Date
     let timeZoneIdentifier: String
     let appVersion: String
@@ -39,7 +63,8 @@ struct PredictionDiagnostics: Encodable {
 
     init(data: ShoppingData, selectedListID: UUID, drafts: [ShoppingDraft] = [],
          now: Date = .now, appVersion: String = "", buildNumber: String = "",
-         storageError: String? = nil, outcomes: [UUID: String] = [:]) {
+         storageError: String? = nil, outcomes: [UUID: String] = [:],
+         cacheValidity: [UUID: Bool] = [:], attempts: [UUID: Attempt] = [:]) {
         generatedAt = now
         timeZoneIdentifier = TimeZone.current.identifier
         self.appVersion = appVersion
@@ -68,8 +93,20 @@ struct PredictionDiagnostics: Encodable {
         evaluations = data.lists.map { list in
             let context = GroceryDecisionContext(data: data, listID: list.id, now: now)
             let batch = data.decisionBatches.first { $0.listID == list.id }
+            let eligibleCount = batch.map { context.suggestions(from: $0, in: data).count }
+            let cacheState: CacheState
+            switch (batch, cacheValidity[list.id]) {
+            case (nil, _): cacheState = .missing
+            case (_, nil): cacheState = .unverified
+            case (_, false): cacheState = .stale
+            case (let batch?, true):
+                if batch.recommendations.isEmpty { cacheState = .empty }
+                else { cacheState = eligibleCount == 0 ? .suppressed : .displayable }
+            }
             return ListEvaluation(listID: list.id, productsInHistory: context.state.products.count,
                 eligibleProducts: context.eligible.count, cachedRecommendationCount: batch?.recommendations.count,
+                cachedRecommendationProductIDs: batch?.recommendations,
+                eligibleCachedRecommendationCount: eligibleCount, cacheState: cacheState, attempt: attempts[list.id],
                 provider: batch?.provider, batchGeneratedAt: batch?.generatedAt, lastOutcome: outcomes[list.id])
         }
         cachedDrafts = drafts.map { draft in
