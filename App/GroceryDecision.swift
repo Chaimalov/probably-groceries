@@ -420,7 +420,8 @@ struct GroceryConsolidation: Hashable {
               Self.compatible(first, second), let merged,
               let index = data.items.firstIndex(of: first), data.items.contains(second),
               data.products.contains(where: { $0.id == first.productID && $0.name == name }),
-              ProductLearning.groups(in: data, listID: first.listID)[first.productID]?.contains(second.productID) == true
+              Self.candidates(in: data, listID: first.listID).contains([first, second]),
+              !data.purchases.contains(where: { $0.sourceItemID == first.id || $0.sourceItemID == second.id })
         else { return false }
         data.items[index] = merged
         data.items.removeAll { $0.id == second.id }

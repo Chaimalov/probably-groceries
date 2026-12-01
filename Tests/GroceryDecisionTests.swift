@@ -144,6 +144,19 @@ final class GroceryDecisionTests: XCTestCase {
         var amended = data
         amended.items[1].note = "keep"
         XCTAssertFalse(combine.apply(to: &amended))
+        var added = data
+        var third = second
+        third.id = UUID()
+        added.items.append(third)
+        XCTAssertFalse(combine.apply(to: &added))
+        XCTAssertEqual(added.items, [first, second, third])
+        var partiallySynced = data
+        let purchase = Purchase(id: UUID(), productID: second.productID, quantity: second.quantity,
+                                purchasedAt: now, sourceItemID: second.id)
+        partiallySynced.purchases.append(purchase)
+        XCTAssertFalse(combine.apply(to: &partiallySynced))
+        XCTAssertEqual(partiallySynced.items, [first, second])
+        XCTAssertEqual(partiallySynced.purchases, [purchase])
         XCTAssertTrue(combine.apply(to: &data))
         XCTAssertEqual(data.items.map(\.quantity), [5])
         XCTAssertFalse(combine.apply(to: &data))
