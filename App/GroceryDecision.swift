@@ -226,6 +226,44 @@ enum GroceryDecisionError: Error, LocalizedError {
 }
 
 
+/// Explicit choices scoped to a list. They remain evidence for future decisions.
+struct GroceryAisleMemory: Codable, Hashable {
+    enum Source: String, Codable { case reviewedSuggestion, manualMove }
+
+    var productName: String
+    var section: String
+    var recordedAt: Date
+    var source: Source
+    var version = 1
+
+    static func record(_ observations: [(UUID, Self)], listID: UUID, in data: inout ShoppingData) {
+        guard let index = data.lists.firstIndex(where: { $0.id == listID }) else { return }
+        var memory = data.lists[index].aisleMemory ?? [:]
+        for (productID, observation) in observations {
+            let key = productID.uuidString
+            if let existing = memory[key], existing.recordedAt > observation.recordedAt { continue }
+            memory[key] = observation
+        }
+        let retained = memory.sorted {
+            ($0.value.recordedAt, $0.key) > ($1.value.recordedAt, $1.key)
+        }.prefix(100)
+        data.lists[index].aisleMemory = Dictionary(uniqueKeysWithValues: retained.map { ($0.key, $0.value) })
+    }
+
+    static func relevant(productIDs: Set<UUID>, listID: UUID, in data: ShoppingData, now: Date) -> [Self] {
+        guard let memory = data.lists.first(where: { $0.id == listID })?.aisleMemory else { return [] }
+        let sections = Set(data.sectionNames(in: listID))
+        let cutoff = now.addingTimeInterval(-180 * 86400)
+        return data.products.compactMap { product -> Self? in
+            guard productIDs.contains(product.id), let observation = memory[product.id.uuidString],
+                  observation.version == 1, observation.productName == product.name,
+                  observation.recordedAt >= cutoff, observation.recordedAt <= now,
+                  sections.contains(observation.section) else { return nil }
+            return observation
+        }.sorted { ($0.recordedAt, $0.section) > ($1.recordedAt, $1.section) }
+    }
+}
+
 struct GrocerySectionDecision: Hashable {
     let item: ShoppingItem
     let productName: String
@@ -237,7 +275,7 @@ struct GrocerySectionDecision: Hashable {
         }
     }
 
-    static func apply(_ decisions: [Self], listID: UUID, to data: inout ShoppingData) -> Bool {
+    static func apply(_ decisions: [Self], listID: UUID, to data: inout ShoppingData, now: Date = .now) -> Bool {
         let sections = Set(data.sectionNames(in: listID))
         let eligible = Set(candidates(in: data, listID: listID))
         guard !decisions.isEmpty, Set(decisions.map { $0.item.id }).count == decisions.count,
@@ -255,6 +293,10 @@ struct GrocerySectionDecision: Hashable {
                 data.items[index].needsVoiceAisle = nil
             }
         }
+        GroceryAisleMemory.record(decisions.map {
+            ($0.item.productID, GroceryAisleMemory(productName: $0.productName,
+                section: $0.section, recordedAt: now, source: .reviewedSuggestion))
+        }, listID: listID, in: &data)
         return true
     }
 }

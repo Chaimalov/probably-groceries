@@ -205,6 +205,10 @@ struct GroceryDecisionSettings: View {
     private var consolidationReview: some View {
         if service.sponsors(store.selectedListID) {
             Section("כפילויות ברשימה הפעילה") {
+                if store.sharedLists.contains(where: { $0.listID == store.selectedListID }) {
+                    Text("איחוד שורות זמין כרגע ברשימות פרטיות.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Text("הבדיקה שולחת שמות וכמויות לספק המחובר.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("הצעת איחוד שורות") {
@@ -224,7 +228,8 @@ struct GroceryDecisionSettings: View {
                         }
                     }
                 }
-                .disabled(reviewingConsolidations || testing || service.busy || !service.online)
+                .disabled(reviewingConsolidations || testing || service.busy || !service.online
+                    || store.sharedLists.contains { $0.listID == store.selectedListID })
                 if reviewingConsolidations { ProgressView("בודק שורות…") }
                 if let consolidationMessage {
                     Text(consolidationMessage).font(.footnote)

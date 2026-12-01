@@ -69,6 +69,33 @@ final class SharedListBindingTests: XCTestCase {
         XCTAssertEqual(Set(ownerData.purchases), Set([previous, bought]))
     }
 
+    func testApprovedAisleEvidenceSyncsAndStaysScopedToItsList() throws {
+        let listID = UUID(), otherID = UUID()
+        let product = Product(id: UUID(), name: "חסה", usualQuantity: 1)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let row = ShoppingItem(id: UUID(), productID: product.id, quantity: 1, addedAt: now, listID: listID)
+        let before = ShoppingData(lists: [
+            ShoppingList(id: listID, name: "ביחד", sections: ["ירקות"]),
+            ShoppingList(id: otherID, name: "פרטי", sections: ["ירקות"])
+        ], products: [product], items: [row])
+        var source = before
+        let decision = GrocerySectionDecision(item: row, productName: product.name, section: "ירקות")
+        XCTAssertTrue(GrocerySectionDecision.apply([decision], listID: listID, to: &source, now: now))
+        var sending = SyncJournal(), receiving = SyncJournal(), replica = before
+        sending.recordChanges(from: before, to: source, at: now)
+        let key = "list_\(listID.uuidString)"
+        let revision = try XCTUnwrap(sending.revisions[key])
+        XCTAssertTrue(SharedListBinding.keys(in: source, listID: listID).contains(key))
+        XCTAssertFalse(SharedListBinding.keys(in: source, listID: otherID).contains(key))
+        XCTAssertTrue(receiving.merge(revision, into: &replica))
+        let remembered = GroceryAisleMemory.relevant(productIDs: [product.id], listID: listID, in: replica, now: now)
+        XCTAssertEqual(remembered.map(\.source), [.reviewedSuggestion])
+        XCTAssertEqual(remembered.map(\.section), ["ירקות"])
+        XCTAssertTrue(GroceryAisleMemory.relevant(productIDs: [product.id], listID: otherID, in: replica, now: now).isEmpty)
+        replica.products[0].name = "חסה קפואה"
+        XCTAssertTrue(GroceryAisleMemory.relevant(productIDs: [product.id], listID: listID, in: replica, now: now).isEmpty)
+    }
+
     func testDeletedRecordsKeepSharedRoutingAcrossRestart() throws {
         let listID = UUID()
         let item = ShoppingItem(id: UUID(), productID: UUID(), quantity: 1, addedAt: .now, listID: listID)

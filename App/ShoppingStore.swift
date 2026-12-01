@@ -592,6 +592,11 @@ final class ShoppingStore: ObservableObject {
     func move(_ itemID: UUID, toSection section: String) {
         guard let index = data.items.firstIndex(where: { $0.id == itemID && $0.listID == selectedListID }) else { return }
         data.items[index].sectionName = section == "אחר" ? "" : section
+        let productID = data.items[index].productID
+        if let product = product(for: productID) {
+            GroceryAisleMemory.record([(productID, GroceryAisleMemory(productName: product.name,
+                section: section, recordedAt: .now, source: .manualMove))], listID: selectedListID, in: &data)
+        }
         persist()
     }
 
@@ -985,7 +990,9 @@ final class ShoppingStore: ObservableObject {
     }
 
     func approveConsolidation(_ decision: GroceryConsolidation) -> Bool {
-        guard canEditIdentity(in: decision.first.listID), decision.apply(to: &data) else { return false }
+        guard canEditIdentity(in: decision.first.listID),
+              !sharedLists.contains(where: { $0.listID == decision.first.listID }),
+              decision.apply(to: &data) else { return false }
         persist()
         return storageError == nil
     }

@@ -20,8 +20,9 @@ struct ShoppingList: Codable, Identifiable, Hashable {
     var sectionStyles: [String: SectionAppearance]? = nil
     var sectionAliases: [String: String]? = nil
     var decisionRecommendations: Bool? = nil
+    var aisleMemory: [String: GroceryAisleMemory]? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, sections, tintName, symbolName, sectionStyles, sectionAliases, decisionRecommendations }
+    enum CodingKeys: String, CodingKey { case id, name, sections, tintName, symbolName, sectionStyles, sectionAliases, decisionRecommendations, aisleMemory }
     init(id: UUID, name: String, sections: [String] = [], tintName: String = "green", symbolName: String = "cart") {
         self.id = id; self.name = name; self.sections = sections
         self.tintName = tintName; self.symbolName = symbolName
@@ -36,6 +37,7 @@ struct ShoppingList: Codable, Identifiable, Hashable {
         sectionStyles = try c.decodeIfPresent([String: SectionAppearance].self, forKey: .sectionStyles)
         sectionAliases = try c.decodeIfPresent([String: String].self, forKey: .sectionAliases)
         decisionRecommendations = try c.decodeIfPresent(Bool.self, forKey: .decisionRecommendations)
+        aisleMemory = try c.decodeIfPresent([String: GroceryAisleMemory].self, forKey: .aisleMemory)
     }
 }
 
