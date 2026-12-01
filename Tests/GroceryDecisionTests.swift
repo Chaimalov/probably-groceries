@@ -94,6 +94,131 @@ final class GroceryDecisionTests: XCTestCase {
         XCTAssertEqual(data.items.count, 3)
     }
 
+    func testSectionDecisionsRequireCurrentUnassignedItemsAndExistingSections() {
+        let product = Product(id: UUID(), name: "חסה", usualQuantity: 1)
+        let item = ShoppingItem(id: UUID(), productID: product.id, quantity: 2, addedAt: now)
+        let list = ShoppingList(id: listID, name: "קניות", sections: ["ירקות"])
+        let original = ShoppingData(lists: [list], products: [product], items: [item])
+        let valid = GrocerySectionDecision(item: item, productName: product.name, section: "ירקות")
+        let invalid = GrocerySectionDecision(item: item, productName: product.name, section: "חדש")
+        var data = original
+        XCTAssertFalse(GrocerySectionDecision.apply([valid, invalid], listID: listID, to: &data))
+        XCTAssertEqual(data.items, original.items)
+        XCTAssertFalse(GrocerySectionDecision.apply([invalid], listID: listID, to: &data))
+        data.items[0].manualOrder = 0
+        XCTAssertFalse(GrocerySectionDecision.apply([valid], listID: listID, to: &data))
+        data = original
+        XCTAssertTrue(GrocerySectionDecision.apply([valid], listID: listID, to: &data))
+        XCTAssertEqual(data.items[0].sectionName, "ירקות")
+        XCTAssertEqual(data.items[0].quantity, 2)
+        XCTAssertFalse(GrocerySectionDecision.apply([valid], listID: listID, to: &data))
+    }
+
+    func testRouteDecisionRequiresCurrentPermutationAndPreservesManualItemOrder() {
+        let list = ShoppingList(id: listID, name: "קניות", sections: ["ירקות", "לחם"])
+        var item = ShoppingItem(id: UUID(), productID: UUID(), quantity: 1, addedAt: now)
+        item.manualOrder = 4
+        var data = ShoppingData(lists: [list], items: [item])
+        let invalid = GroceryRouteDecision(listID: listID, current: list.sections, proposed: ["לחם", "לחם"])
+        XCTAssertFalse(invalid.apply(to: &data))
+        let valid = GroceryRouteDecision(listID: listID, current: list.sections, proposed: ["לחם", "ירקות"])
+        XCTAssertTrue(valid.apply(to: &data))
+        XCTAssertEqual(data.lists[0].sections, ["לחם", "ירקות"])
+        XCTAssertEqual(data.items, [item])
+        XCTAssertFalse(valid.apply(to: &data))
+    }
+
+    func testConsolidationValidatesApprovedIdentityAndRestoresExactRows() {
+        let firstProduct = Product(id: UUID(), name: "פטרוזיליה", usualQuantity: 1)
+        let secondProduct = Product(id: UUID(), name: "פטרוזליה", usualQuantity: 1)
+        let first = ShoppingItem(id: UUID(), productID: firstProduct.id, quantity: 2, addedAt: now)
+        let second = ShoppingItem(id: UUID(), productID: secondProduct.id, quantity: 3,
+            addedAt: now.addingTimeInterval(1))
+        var data = ShoppingData(products: [firstProduct, secondProduct], items: [first, second])
+        let combine = GroceryConsolidation(first: first, second: second, name: firstProduct.name, quantity: .add)
+        XCTAssertFalse(combine.apply(to: &data))
+        let review = ProductLearning.Review(source: firstProduct, target: secondProduct, listID: listID,
+            model: "test", now: now)
+        XCTAssertTrue(ProductLearning.apply(review, to: &data))
+        XCTAssertEqual(GroceryConsolidation.candidates(in: data, listID: listID), [[first, second]])
+        var amended = data
+        amended.items[1].note = "keep"
+        XCTAssertFalse(combine.apply(to: &amended))
+        var added = data
+        var third = second
+        third.id = UUID()
+        added.items.append(third)
+        XCTAssertFalse(combine.apply(to: &added))
+        XCTAssertEqual(added.items, [first, second, third])
+        var partiallySynced = data
+        let purchase = Purchase(id: UUID(), productID: second.productID, quantity: second.quantity,
+                                purchasedAt: now, sourceItemID: second.id)
+        partiallySynced.purchases.append(purchase)
+        XCTAssertFalse(combine.apply(to: &partiallySynced))
+        XCTAssertEqual(partiallySynced.items, [first, second])
+        XCTAssertEqual(partiallySynced.purchases, [purchase])
+        XCTAssertTrue(combine.apply(to: &data))
+        XCTAssertEqual(data.items.map(\.quantity), [5])
+        XCTAssertFalse(combine.apply(to: &data))
+        XCTAssertTrue(combine.undo(in: &data))
+        XCTAssertEqual(data.items, [first, second])
+    }
+
+    func testExpiredDeferralInformsOnlyItsOwnListAndDoesNotSuppressRecommendation() {
+        var data = fixture()
+        let id = data.products[0].id
+        var deferral = Deferral(productID: id, until: now.addingTimeInterval(-86400))
+        deferral.recordedAt = now.addingTimeInterval(-4 * 86400)
+        data.deferrals = [deferral]
+        let evidence = context(data)
+        XCTAssertEqual(evidence.eligible.count, 1)
+        XCTAssertNotNil(evidence.state.products.first?.lastDeferredDay)
+        data.deferrals[0].listID = UUID()
+        XCTAssertNil(context(data).state.products.first?.lastDeferredDay)
+        XCTAssertEqual(try evidence.revisionData(includeSuppressions: false),
+            try context(data).revisionData(includeSuppressions: false))
+    }
+
+    func testModelQuantityMustBeObservedInTheCurrentUnit() {
+        var data = fixture()
+        let productID = data.products[0].id
+        data.products[0].preferredUnit = "חבילות"
+        data.purchases[0].unit = "חבילות"
+        var older = data.purchases[0]
+        older.id = UUID()
+        older.purchasedAt = now.addingTimeInterval(-3 * 86400)
+        older.quantity = 4
+        data.purchases.append(older)
+        var otherUnit = older
+        otherUnit.id = UUID()
+        otherUnit.quantity = 8
+        otherUnit.unit = "ליטר"
+        data.purchases.append(otherUnit)
+        var batch = GroceryDecisionBatch(listID: listID, revision: "r", generatedAt: now,
+            provider: .jev, sponsor: "sample", sponsorID: "device", recommendations: [productID],
+            suggestedQuantities: [productID: 4])
+        let input = context(data)
+        XCTAssertEqual(input.supportedQuantities(for: productID), [2, 4])
+        XCTAssertEqual(input.suggestions(from: batch, in: data).first?.quantity, 4)
+        batch.suggestedQuantities = [productID: 8]
+        XCTAssertEqual(input.suggestions(from: batch, in: data).first?.quantity, 2)
+    }
+
+    func testRecommendationReasonIsOnlyShownWhileSupported() {
+        var data = fixture(products: 2)
+        let recommended = data.products[0].id
+        let active = data.products[1].id
+        data.purchases[1].purchasedAt = data.purchases[0].purchasedAt
+        data.items = [ShoppingItem(id: UUID(), productID: active, quantity: 1, addedAt: now)]
+        let batch = GroceryDecisionBatch(listID: listID, revision: "r", generatedAt: now,
+            provider: .jev, sponsor: "sample", sponsorID: "device", recommendations: [recommended],
+            reasons: [recommended: .boughtWithActiveItem])
+        XCTAssertEqual(context(data).suggestions(from: batch, in: data).first?.reason, .boughtWithActiveItem)
+        data.items = []
+        XCTAssertEqual(context(data).suggestions(from: batch, in: data).count, 1)
+        XCTAssertNil(context(data).suggestions(from: batch, in: data).first?.reason)
+    }
+
     func testMockModelOrderDrivesVisibleResultsAndLiveSuppression() async throws {
         var data = fixture(products: 3)
         let input = context(data)

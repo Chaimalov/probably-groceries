@@ -179,6 +179,7 @@ final class ShoppingStore: ObservableObject {
         data.items.removeAll { $0.listID == id }
         data.purchases.removeAll { $0.listID == id }
         data.deferrals.removeAll { $0.listID == id }
+        data.aisleMemory.removeAll { $0.listID == id }
         data.decisionBatches.removeAll { $0.listID == id }
         data.lists.removeAll { $0.id == id }
         if data.lists.isEmpty {
@@ -592,6 +593,11 @@ final class ShoppingStore: ObservableObject {
     func move(_ itemID: UUID, toSection section: String) {
         guard let index = data.items.firstIndex(where: { $0.id == itemID && $0.listID == selectedListID }) else { return }
         data.items[index].sectionName = section == "אחר" ? "" : section
+        let productID = data.items[index].productID
+        if let product = product(for: productID) {
+            GroceryAisleMemory.record([(productID, GroceryAisleMemory(productName: product.name,
+                section: section, recordedAt: .now, source: .manualMove))], listID: selectedListID, in: &data)
+        }
         persist()
     }
 
@@ -968,6 +974,34 @@ final class ShoppingStore: ObservableObject {
         let refined = voiceWritableLists.contains { $0.id == listID } &&
             data.refineVoiceAisle(for: source.id, listID: listID)
         if !alreadyLearned || refined { persist() }
+    }
+
+    func approveSections(_ decisions: [GrocerySectionDecision]) -> Bool {
+        let listID = selectedListID
+        guard canEditIdentity(in: listID),
+              GrocerySectionDecision.apply(decisions, listID: listID, to: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
+    func approveRoute(_ decision: GroceryRouteDecision) -> Bool {
+        guard canEditIdentity(in: decision.listID), decision.apply(to: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
+    func approveConsolidation(_ decision: GroceryConsolidation) -> Bool {
+        guard canEditIdentity(in: decision.first.listID),
+              !sharedLists.contains(where: { $0.listID == decision.first.listID }),
+              decision.apply(to: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
+    func undoConsolidation(_ decision: GroceryConsolidation) -> Bool {
+        guard canEditIdentity(in: decision.first.listID), decision.undo(in: &data) else { return false }
+        persist()
+        return storageError == nil
     }
 
     func approveIdentity(_ review: ProductLearning.Review) -> Bool {

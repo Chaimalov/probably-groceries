@@ -13,6 +13,16 @@ struct GroceryDecisionSettings: View {
     @State private var identityPreview: [ProductLearning.Review]?
     @State private var identityMessage: String?
     @State private var reviewingIdentities = false
+    @State private var sectionPreview: [GrocerySectionDecision]?
+    @State private var sectionMessage: String?
+    @State private var reviewingSections = false
+    @State private var routePreview: GroceryRouteDecision?
+    @State private var routeMessage: String?
+    @State private var reviewingRoute = false
+    @State private var consolidationPreview: [GroceryConsolidation]?
+    @State private var previousConsolidation: GroceryConsolidation?
+    @State private var consolidationMessage: String?
+    @State private var reviewingConsolidations = false
     @State private var operation: Task<Void, Never>?
 
     var body: some View {
@@ -79,7 +89,10 @@ struct GroceryDecisionSettings: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                sectionReview
+                routeReview
                 identitySections
+                consolidationReview
                 Section {
                     Link("ניהול החשבון אצל הספק", destination: provider == .openAI
                          ? URL(string: "https://platform.openai.com/settings/organization/billing/overview")!
@@ -94,8 +107,164 @@ struct GroceryDecisionSettings: View {
             .onChange(of: store.selectedListID) { _, _ in
                 operation?.cancel()
                 identityPreview = nil
+                sectionPreview = nil
+                routePreview = nil
+                consolidationPreview = nil
+                previousConsolidation = nil
             }
             .onDisappear { operation?.cancel(); key = "" }
+        }
+    }
+
+    @ViewBuilder
+    private var sectionReview: some View {
+        if service.sponsors(store.selectedListID) {
+            Section("סידור למקטעים") {
+                Text("הספק מקבל שמות מוצרים, יחידות ומקטעי קנייה קודמים מהרשימה הנוכחית.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("הצעת מקטעים לפריטים") {
+                    reviewingSections = true
+                    sectionPreview = nil
+                    sectionMessage = nil
+                    operation = Task { @MainActor in
+                        defer { reviewingSections = false }
+                        do {
+                            sectionPreview = try await service.previewSections(store: store)
+                        } catch is CancellationError { } catch {
+                            sectionMessage = (error as? GroceryDecisionError)?.errorDescription
+                                ?? "לא הצלחנו להכין הצעות למקטעים."
+                        }
+                    }
+                }
+                .disabled(reviewingSections || testing || service.busy || !service.online)
+                if reviewingSections { ProgressView("בודק מקטעים…") }
+                if let sectionMessage { Text(sectionMessage).font(.footnote) }
+                if let sectionPreview {
+                    if sectionPreview.isEmpty {
+                        Text("אין הצעות למקטעים כרגע.")
+                    } else {
+                        ForEach(sectionPreview, id: \.item.id) { decision in
+                            LabeledContent(decision.productName, value: decision.section)
+                        }
+                        Button("אישור שיוך למקטעים") {
+                            if store.approveSections(sectionPreview) {
+                                self.sectionPreview = nil
+                                sectionMessage = "הפריטים שויכו למקטעים."
+                            } else {
+                                sectionMessage = "ההצעות לא הוחלו. אפשר להכין הצעות מחדש."
+                            }
+                        }
+                        .disabled(service.busy)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var routeReview: some View {
+        if service.sponsors(store.selectedListID) {
+            Section("סדר קנייה") {
+                Text("הספק מקבל שמות מקטעים ואת סדר הסימון שלהם בקניות קודמות ברשימה הזו.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("הצעת סדר מקטעים") {
+                    reviewingRoute = true
+                    routePreview = nil
+                    routeMessage = nil
+                    operation = Task { @MainActor in
+                        defer { reviewingRoute = false }
+                        do {
+                            routePreview = try await service.previewRoute(store: store)
+                            if routePreview == nil { routeMessage = "אין כרגע הצעה לסדר חדש." }
+                        } catch is CancellationError { } catch {
+                            routeMessage = (error as? GroceryDecisionError)?.errorDescription
+                                ?? "לא הצלחנו להכין הצעה לסדר מקטעים."
+                        }
+                    }
+                }
+                .disabled(reviewingRoute || testing || service.busy || !service.online)
+                if reviewingRoute { ProgressView("בודק סדר מקטעים…") }
+                if let routeMessage { Text(routeMessage).font(.footnote) }
+                if let routePreview {
+                    ForEach(routePreview.proposed, id: \.self) { Text($0) }
+                    Button("אישור סדר המקטעים") {
+                        if store.approveRoute(routePreview) {
+                            self.routePreview = nil
+                            routeMessage = "סדר המקטעים עודכן."
+                        } else {
+                            routeMessage = "הסדר לא הוחל. אפשר להכין הצעה מחדש."
+                        }
+                    }
+                    .disabled(service.busy)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var consolidationReview: some View {
+        if service.sponsors(store.selectedListID) {
+            Section("כפילויות ברשימה הפעילה") {
+                if store.sharedLists.contains(where: { $0.listID == store.selectedListID }) {
+                    Text("איחוד שורות זמין כרגע ברשימות פרטיות.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Text("הבדיקה שולחת שמות וכמויות לספק המחובר.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("הצעת איחוד שורות") {
+                    reviewingConsolidations = true
+                    consolidationPreview = nil
+                    consolidationMessage = nil
+                    operation = Task { @MainActor in
+                        defer { reviewingConsolidations = false }
+                        do {
+                            consolidationPreview = try await service.previewConsolidations(store: store)
+                            if consolidationPreview?.isEmpty == true {
+                                consolidationMessage = "אין כרגע הצעות לאיחוד שורות."
+                            }
+                        } catch is CancellationError { } catch {
+                            consolidationMessage = (error as? GroceryDecisionError)?.errorDescription
+                                ?? "לא הצלחנו להכין הצעות לאיחוד."
+                        }
+                    }
+                }
+                .disabled(reviewingConsolidations || testing || service.busy || !service.online
+                    || store.sharedLists.contains { $0.listID == store.selectedListID })
+                if reviewingConsolidations { ProgressView("בודק שורות…") }
+                if let consolidationMessage {
+                    Text(consolidationMessage).font(.footnote)
+                }
+                if let consolidationPreview {
+                    ForEach(consolidationPreview, id: \.first.id) { decision in
+                        if let merged = decision.merged {
+                            VStack(alignment: .leading) {
+                                Text(decision.name)
+                                Text("כמויות בשורות: \(decision.first.quantity), \(decision.second.quantity). כמות אחרי האיחוד: \(merged.quantity) \(merged.unit ?? "")")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                Button("אישור איחוד השורות") {
+                                    if store.approveConsolidation(decision) {
+                                        previousConsolidation = decision
+                                        self.consolidationPreview?.removeAll { $0 == decision }
+                                        consolidationMessage = "השורות אוחדו."
+                                    } else {
+                                        consolidationMessage = "האיחוד לא אושר. אפשר לבדוק מחדש."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let previousConsolidation {
+                    Button("ביטול איחוד השורות האחרון") {
+                        if store.undoConsolidation(previousConsolidation) {
+                            self.previousConsolidation = nil
+                            consolidationMessage = "השורות שוחזרו."
+                        } else {
+                            consolidationMessage = "אי אפשר לשחזר את השורות לאחר שינוי ברשימה."
+                        }
+                    }
+                }
+            }
         }
     }
 

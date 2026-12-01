@@ -163,8 +163,9 @@ struct ShoppingData: Codable {
     var voiceReceipts: [GroceryCapture.Receipt] = []
     var watchReceipts: [UUID] = []
     var decisionBatches: [GroceryDecisionBatch] = []
+    var aisleMemory: [GroceryAisleMemory.Entry] = []
 
-    enum CodingKeys: String, CodingKey { case lists, products, items, purchases, deferrals, confirmedDrafts, watchReceipts, decisionBatches, voiceReceipts }
+    enum CodingKeys: String, CodingKey { case lists, products, items, purchases, deferrals, confirmedDrafts, watchReceipts, decisionBatches, voiceReceipts, aisleMemory }
     init(lists: [ShoppingList] = [ShoppingList(id: ShoppingList.defaultID, name: "קניות")],
          products: [Product] = [], items: [ShoppingItem] = [],
          purchases: [Purchase] = [], deferrals: [Deferral] = []) {
@@ -183,12 +184,14 @@ struct ShoppingData: Codable {
         voiceReceipts = try c.decodeIfPresent([GroceryCapture.Receipt].self, forKey: .voiceReceipts) ?? []
         watchReceipts = try c.decodeIfPresent([UUID].self, forKey: .watchReceipts) ?? []
         decisionBatches = try c.decodeIfPresent([GroceryDecisionBatch].self, forKey: .decisionBatches) ?? []
+        aisleMemory = try c.decodeIfPresent([GroceryAisleMemory.Entry].self, forKey: .aisleMemory) ?? []
     }
 }
 
 struct Suggestion: Identifiable, Equatable {
     var product: Product
     var quantity: Int
+    var reason: GroceryRecommendationReason? = nil
 
     var id: UUID { product.id }
 }
