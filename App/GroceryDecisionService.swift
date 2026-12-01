@@ -187,7 +187,7 @@ final class GroceryDecisionService: ObservableObject {
         }
     }
 
-    func previewIdentities(store: ShoppingStore) async throws -> [(source: String, target: String)] {
+    func previewIdentities(store: ShoppingStore) async throws -> [ProductLearning.Review] {
         let listID = store.selectedListID
         guard let connection, sponsors(listID), online, !busy, task == nil,
               store.canGenerateRecommendations(for: listID) else { throw GroceryDecisionError.unavailable }
@@ -212,7 +212,8 @@ final class GroceryDecisionService: ObservableObject {
             let products = Dictionary(data.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             return pairs.compactMap { pair in
                 guard let source = products[pair.source], let target = products[pair.target] else { return nil }
-                return (source.name, target.name)
+                return ProductLearning.Review(source: source, target: target, listID: listID,
+                    model: connection.provider.model, now: .now)
             }
         } catch {
             if generation == current { recordProviderCooldown(error, provider: connection.provider, now: .now) }

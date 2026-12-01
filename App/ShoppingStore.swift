@@ -970,6 +970,26 @@ final class ShoppingStore: ObservableObject {
         if !alreadyLearned || refined { persist() }
     }
 
+    func approveIdentity(_ review: ProductLearning.Review) -> Bool {
+        guard canEditIdentity(in: review.link.listID),
+              ProductLearning.apply(review, to: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
+    func undoIdentity(_ link: ProductLearningLink, sourceID: UUID) -> Bool {
+        guard canEditIdentity(in: link.listID),
+              ProductLearning.undo(link, sourceID: sourceID, in: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
+    private func canEditIdentity(in listID: UUID) -> Bool {
+        guard selectedListID == listID, storageError == nil, canGenerateRecommendations(for: listID)
+        else { return false }
+        return GroceryCapture.writableLists(in: data, bindings: sharedLists).contains { $0.id == listID }
+    }
+
     func resetProductLearning() {
         for index in data.products.indices { data.products[index].learningLinks = nil }
         persist()
