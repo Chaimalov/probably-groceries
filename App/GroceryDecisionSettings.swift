@@ -19,6 +19,10 @@ struct GroceryDecisionSettings: View {
     @State private var routePreview: GroceryRouteDecision?
     @State private var routeMessage: String?
     @State private var reviewingRoute = false
+    @State private var consolidationPreview: [GroceryConsolidation]?
+    @State private var previousConsolidation: GroceryConsolidation?
+    @State private var consolidationMessage: String?
+    @State private var reviewingConsolidations = false
     @State private var operation: Task<Void, Never>?
 
     var body: some View {
@@ -88,6 +92,7 @@ struct GroceryDecisionSettings: View {
                 sectionReview
                 routeReview
                 identitySections
+                consolidationReview
                 Section {
                     Link("ניהול החשבון אצל הספק", destination: provider == .openAI
                          ? URL(string: "https://platform.openai.com/settings/organization/billing/overview")!
@@ -104,6 +109,8 @@ struct GroceryDecisionSettings: View {
                 identityPreview = nil
                 sectionPreview = nil
                 routePreview = nil
+                consolidationPreview = nil
+                previousConsolidation = nil
             }
             .onDisappear { operation?.cancel(); key = "" }
         }
@@ -189,6 +196,68 @@ struct GroceryDecisionSettings: View {
                         }
                     }
                     .disabled(service.busy)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var consolidationReview: some View {
+        if service.sponsors(store.selectedListID) {
+            Section("כפילויות ברשימה הפעילה") {
+                Text("הבדיקה שולחת שמות וכמויות לספק המחובר.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("הצעת איחוד שורות") {
+                    reviewingConsolidations = true
+                    consolidationPreview = nil
+                    consolidationMessage = nil
+                    operation = Task { @MainActor in
+                        defer { reviewingConsolidations = false }
+                        do {
+                            consolidationPreview = try await service.previewConsolidations(store: store)
+                            if consolidationPreview?.isEmpty == true {
+                                consolidationMessage = "אין כרגע הצעות לאיחוד שורות."
+                            }
+                        } catch is CancellationError { } catch {
+                            consolidationMessage = (error as? GroceryDecisionError)?.errorDescription
+                                ?? "לא הצלחנו להכין הצעות לאיחוד."
+                        }
+                    }
+                }
+                .disabled(reviewingConsolidations || testing || service.busy || !service.online)
+                if reviewingConsolidations { ProgressView("בודק שורות…") }
+                if let consolidationMessage {
+                    Text(consolidationMessage).font(.footnote)
+                }
+                if let consolidationPreview {
+                    ForEach(consolidationPreview, id: \.first.id) { decision in
+                        if let merged = decision.merged {
+                            VStack(alignment: .leading) {
+                                Text(decision.name)
+                                Text("כמויות בשורות: \(decision.first.quantity), \(decision.second.quantity). כמות אחרי האיחוד: \(merged.quantity) \(merged.unit ?? "")")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                Button("אישור איחוד השורות") {
+                                    if store.approveConsolidation(decision) {
+                                        previousConsolidation = decision
+                                        self.consolidationPreview?.removeAll { $0 == decision }
+                                        consolidationMessage = "השורות אוחדו."
+                                    } else {
+                                        consolidationMessage = "האיחוד לא אושר. אפשר לבדוק מחדש."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let previousConsolidation {
+                    Button("ביטול איחוד השורות האחרון") {
+                        if store.undoConsolidation(previousConsolidation) {
+                            self.previousConsolidation = nil
+                            consolidationMessage = "השורות שוחזרו."
+                        } else {
+                            consolidationMessage = "אי אפשר לשחזר את השורות לאחר שינוי ברשימה."
+                        }
+                    }
                 }
             }
         }

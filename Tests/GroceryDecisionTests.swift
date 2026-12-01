@@ -128,6 +128,44 @@ final class GroceryDecisionTests: XCTestCase {
         XCTAssertFalse(valid.apply(to: &data))
     }
 
+    func testConsolidationValidatesApprovedIdentityAndRestoresExactRows() {
+        let firstProduct = Product(id: UUID(), name: "פטרוזיליה", usualQuantity: 1)
+        let secondProduct = Product(id: UUID(), name: "פטרוזליה", usualQuantity: 1)
+        let first = ShoppingItem(id: UUID(), productID: firstProduct.id, quantity: 2, addedAt: now)
+        let second = ShoppingItem(id: UUID(), productID: secondProduct.id, quantity: 3,
+            addedAt: now.addingTimeInterval(1))
+        var data = ShoppingData(products: [firstProduct, secondProduct], items: [first, second])
+        let combine = GroceryConsolidation(first: first, second: second, name: firstProduct.name, quantity: .add)
+        XCTAssertFalse(combine.apply(to: &data))
+        let review = ProductLearning.Review(source: firstProduct, target: secondProduct, listID: listID,
+            model: "test", now: now)
+        XCTAssertTrue(ProductLearning.apply(review, to: &data))
+        XCTAssertEqual(GroceryConsolidation.candidates(in: data, listID: listID), [[first, second]])
+        var amended = data
+        amended.items[1].note = "keep"
+        XCTAssertFalse(combine.apply(to: &amended))
+        XCTAssertTrue(combine.apply(to: &data))
+        XCTAssertEqual(data.items.map(\.quantity), [5])
+        XCTAssertFalse(combine.apply(to: &data))
+        XCTAssertTrue(combine.undo(in: &data))
+        XCTAssertEqual(data.items, [first, second])
+    }
+
+    func testExpiredDeferralInformsOnlyItsOwnListAndDoesNotSuppressRecommendation() {
+        var data = fixture()
+        let id = data.products[0].id
+        var deferral = Deferral(productID: id, until: now.addingTimeInterval(-86400))
+        deferral.recordedAt = now.addingTimeInterval(-4 * 86400)
+        data.deferrals = [deferral]
+        let evidence = context(data)
+        XCTAssertEqual(evidence.eligible.count, 1)
+        XCTAssertNotNil(evidence.state.products.first?.lastDeferredDay)
+        data.deferrals[0].listID = UUID()
+        XCTAssertNil(context(data).state.products.first?.lastDeferredDay)
+        XCTAssertEqual(try evidence.revisionData(includeSuppressions: false),
+            try context(data).revisionData(includeSuppressions: false))
+    }
+
     func testMockModelOrderDrivesVisibleResultsAndLiveSuppression() async throws {
         var data = fixture(products: 3)
         let input = context(data)

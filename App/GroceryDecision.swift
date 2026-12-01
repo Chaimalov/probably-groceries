@@ -37,6 +37,8 @@ struct GroceryDecisionContext {
         var name: String
         var unit: String?
         var events: [Event]
+        var linkedNames: [String]? = nil
+        var lastDeferredDay: Int? = nil
     }
     struct State: Codable {
         var today: Int
@@ -86,6 +88,12 @@ struct GroceryDecisionContext {
                 products[$0].map { String($0.name.prefix(48)) }
             }.sorted().prefix(100))
         }
+        var deferDays: [UUID: Int] = [:]
+        for deferral in data.deferrals where deferral.listID == listID {
+            guard let recorded = deferral.recordedAt, recorded >= cutoff, recorded <= now else { continue }
+            let representative = representatives[deferral.productID] ?? deferral.productID
+            deferDays[representative] = max(deferDays[representative] ?? Int.min, day(recorded))
+        }
         var labels: [UUID: String] = [:]
         var quantities: [UUID: Int] = [:]
         let evidence = ids.enumerated().compactMap { index, id -> ProductEvidence? in
@@ -94,7 +102,12 @@ struct GroceryDecisionContext {
             labels[id] = label
             let unit = product.preferredUnit.map { String($0.prefix(16)) }
             quantities[id] = events.first { $0.unit == unit }?.quantity ?? 1
-            return ProductEvidence(label: label, name: String(product.name.prefix(48)), unit: unit, events: events)
+            let linkedNames = (groups[id] ?? []).subtracting([id]).compactMap {
+                products[$0].map { String($0.name.prefix(48)) }
+            }.filter { $0 != product.name }.sorted()
+            return ProductEvidence(label: label, name: String(product.name.prefix(48)), unit: unit, events: events,
+                linkedNames: linkedNames.isEmpty ? nil : Array(linkedNames.prefix(8)),
+                lastDeferredDay: deferDays[id])
         }
         let activeLabels = active.compactMap { labels[$0] }.sorted()
         let deferredLabels = deferred.compactMap { labels[$0] }.sorted()
@@ -129,6 +142,7 @@ struct GroceryDecisionContext {
             input.deferred = []
             input.activeWithoutHistory = []
             input.deferredWithoutHistory = []
+            for index in input.products.indices { input.products[index].lastDeferredDay = nil }
         }
         return try Self.encoder.encode(Revision(productIDs: productIDs, state: input, eligible: includeSuppressions ? eligible : nil))
     }
@@ -258,5 +272,74 @@ struct GroceryRouteDecision {
         else { return false }
         data.lists[index].sections = proposed
         return true
+    }
+}
+
+
+/// A reviewed change to two active rows. Catalog and purchase IDs stay intact.
+struct GroceryConsolidation: Hashable {
+    enum Quantity: String {
+        case keepFirst, keepSecond, add
+    }
+
+    let first: ShoppingItem
+    let second: ShoppingItem
+    let name: String
+    let quantity: Quantity
+
+    var merged: ShoppingItem? {
+        let (sum, overflow) = first.quantity.addingReportingOverflow(second.quantity)
+        var result = first
+        switch quantity {
+        case .keepFirst: break
+        case .keepSecond: result.quantity = second.quantity
+        case .add:
+            guard !overflow else { return nil }
+            result.quantity = sum
+        }
+        guard (1...9999).contains(result.quantity) else { return nil }
+        return result
+    }
+
+    static func candidates(in data: ShoppingData, listID: UUID) -> [[ShoppingItem]] {
+        let groups = ProductLearning.groups(in: data, listID: listID)
+        let items = data.items.filter { $0.listID == listID }
+        let grouped = Dictionary(grouping: items) { groups[$0.productID] ?? [$0.productID] }
+        return grouped.values.compactMap { group in
+            guard group.count == 2, compatible(group[0], group[1]) else { return nil }
+            return group.sorted { ($0.addedAt, $0.id.uuidString) < ($1.addedAt, $1.id.uuidString) }
+        }.sorted { ($0[0].addedAt, $0[0].id.uuidString) < ($1[0].addedAt, $1[0].id.uuidString) }
+    }
+
+    func apply(to data: inout ShoppingData) -> Bool {
+        guard first.id != second.id, first.listID == second.listID,
+              Self.compatible(first, second), let merged,
+              let index = data.items.firstIndex(of: first), data.items.contains(second),
+              data.products.contains(where: { $0.id == first.productID && $0.name == name }),
+              ProductLearning.groups(in: data, listID: first.listID)[first.productID]?.contains(second.productID) == true
+        else { return false }
+        data.items[index] = merged
+        data.items.removeAll { $0.id == second.id }
+        return true
+    }
+
+    func undo(in data: inout ShoppingData) -> Bool {
+        guard let merged, let index = data.items.firstIndex(of: merged),
+              !data.items.contains(where: { $0.id == second.id }),
+              !data.purchases.contains(where: { $0.sourceItemID == second.id || $0.sourceItemID == first.id })
+        else { return false }
+        data.items[index] = first
+        data.items.append(second)
+        return true
+    }
+
+    private static func plain(_ item: ShoppingItem) -> Bool {
+        item.note == nil && item.photoFilename == nil && item.photoData == nil
+            && item.clarification == nil && item.shoppingPlace == nil && item.unavailable != true
+            && item.manualOrder == nil && !item.isUrgent && (1...9999).contains(item.quantity)
+    }
+
+    private static func compatible(_ first: ShoppingItem, _ second: ShoppingItem) -> Bool {
+        plain(first) && plain(second) && first.unit == second.unit && first.sectionName == second.sectionName
     }
 }

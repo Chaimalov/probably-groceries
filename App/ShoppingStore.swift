@@ -984,6 +984,18 @@ final class ShoppingStore: ObservableObject {
         return storageError == nil
     }
 
+    func approveConsolidation(_ decision: GroceryConsolidation) -> Bool {
+        guard canEditIdentity(in: decision.first.listID), decision.apply(to: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
+    func undoConsolidation(_ decision: GroceryConsolidation) -> Bool {
+        guard canEditIdentity(in: decision.first.listID), decision.undo(in: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
     func approveIdentity(_ review: ProductLearning.Review) -> Bool {
         guard canEditIdentity(in: review.link.listID),
               ProductLearning.apply(review, to: &data) else { return false }

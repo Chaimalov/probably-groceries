@@ -214,6 +214,13 @@ final class GroceryDecisionService: ObservableObject {
         }
     }
 
+    func previewConsolidations(store: ShoppingStore) async throws -> [GroceryConsolidation] {
+        try await review(store: store) { client, connection, data, listID in
+            try await client.previewConsolidations(provider: connection.provider, key: connection.key,
+                data: data, listID: listID)
+        }
+    }
+
     private func review<Result>(store: ShoppingStore, operation: @MainActor
         (GroceryDecisionClient, Connection, ShoppingData, UUID) async throws -> Result) async throws -> Result {
         let listID = store.selectedListID
