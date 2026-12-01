@@ -14,6 +14,24 @@ enum GroceryDecisionProvider: String, Codable, CaseIterable, Identifiable {
     var questionLimit: Int { self == .openAI ? 400 : 20 }
 }
 
+enum GroceryRecommendationReason: String, Codable {
+    case recurringPurchase, boughtWithActiveItem
+
+    var displayText: String {
+        switch self {
+        case .recurringPurchase: return "נקנה בכמה מועדים בעבר"
+        case .boughtWithActiveItem: return "נקנה ביום שבו נקנה גם מוצר מהרשימה"
+        }
+    }
+
+    var instruction: String {
+        switch self {
+        case .recurringPurchase: return "The product was purchased on multiple distinct days."
+        case .boughtWithActiveItem: return "It was previously purchased on the same day as a currently active product."
+        }
+    }
+}
+
 struct GroceryDecisionBatch: Codable, Equatable {
     var listID: UUID
     var revision: String
@@ -24,6 +42,7 @@ struct GroceryDecisionBatch: Codable, Equatable {
     var recommendations: [UUID]
     // Old batches decode, but lack the evidence digest for this contract.
     var historyRevision: String? = nil
+    var reasons: [UUID: GroceryRecommendationReason]? = nil
 }
 
 struct GroceryDecisionContext {
@@ -160,6 +179,18 @@ struct GroceryDecisionContext {
             && batch.generatedAt <= now && now.timeIntervalSince(batch.generatedAt) < Self.lifetime
     }
 
+    func supportedReasons(for productID: UUID) -> [GroceryRecommendationReason] {
+        guard let index = productIDs.firstIndex(of: productID) else { return [] }
+        let days = Set(state.products[index].events.map(\.day))
+        let activeLabels = Set(state.active)
+        let activeDays = Set(state.products.lazy.filter { activeLabels.contains($0.label) }
+            .flatMap(\.events).map(\.day))
+        var reasons: [GroceryRecommendationReason] = []
+        if days.count > 1 { reasons.append(.recurringPurchase) }
+        if !days.isDisjoint(with: activeDays) { reasons.append(.boughtWithActiveItem) }
+        return reasons
+    }
+
     func suggestions(from batch: GroceryDecisionBatch, in data: ShoppingData) -> [Suggestion] {
         let allowed = Set(eligible.compactMap(productID(for:)))
         let products = Dictionary(data.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -167,7 +198,8 @@ struct GroceryDecisionContext {
         return batch.recommendations.prefix(Self.maxRecommendations).compactMap { id in
             guard allowed.contains(id), let product = products[id], let quantity = quantities[id],
                   names.insert(GroceryCapture.normalize(product.name)).inserted else { return nil }
-            return Suggestion(product: product, quantity: quantity)
+            let reason = (batch.reasons?[id]).flatMap { supportedReasons(for: id).contains($0) ? $0 : nil }
+            return Suggestion(product: product, quantity: quantity, reason: reason)
         }
     }
 }

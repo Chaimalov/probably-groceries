@@ -310,7 +310,8 @@ final class GroceryDecisionService: ObservableObject {
                 let usage = GroceryDecisionUsage(defaults: self.defaults)
                 try usage.requireCapacity(at: .now)
                 started = .now
-                let ids = try await GroceryDecisionClient(session: self.session).evaluate(
+                let client = GroceryDecisionClient(session: self.session)
+                let ids = try await client.evaluate(
                     provider: connection.provider, key: connection.key, context: context) { byteCount in
                     requestCount += 1
                     requestBytes += byteCount
@@ -320,10 +321,20 @@ final class GroceryDecisionService: ObservableObject {
                     record(.superseded, returnedCount: ids.count)
                     return
                 }
+                let reasons = try? await client.explain(ids, provider: connection.provider,
+                    key: connection.key, context: context) { byteCount in
+                        requestCount += 1
+                        requestBytes += byteCount
+                    }
+                try Task.checkCancellation()
+                guard self.generation == current, self.isCurrent(store, listID: listID, revision: revision) else {
+                    record(.superseded, returnedCount: ids.count)
+                    return
+                }
                 let saved = store.saveDecisionBatch(GroceryDecisionBatch(listID: listID, revision: revision,
                     generatedAt: .now, provider: connection.provider,
                     sponsor: connection.sponsor.isEmpty ? "שותף ברשימה" : connection.sponsor,
-                    sponsorID: self.sponsorID, recommendations: ids, historyRevision: historyRevision))
+                    sponsorID: self.sponsorID, recommendations: ids, historyRevision: historyRevision, reasons: reasons))
                 if saved { usage.recordSavedBatch(at: .now) }
                 record(saved ? (ids.isEmpty ? .savedEmpty : .savedRecommendations) : .persistenceFailed,
                        returnedCount: ids.count)

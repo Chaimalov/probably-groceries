@@ -191,6 +191,7 @@ struct ShoppingData: Codable {
 struct Suggestion: Identifiable, Equatable {
     var product: Product
     var quantity: Int
+    var reason: GroceryRecommendationReason? = nil
 
     var id: UUID { product.id }
 }

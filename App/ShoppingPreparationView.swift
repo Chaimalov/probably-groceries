@@ -58,7 +58,12 @@ struct ShoppingPreparationView: View {
                                 store.add(suggestion)
                             } label: {
                                 HStack {
-                                    Label(suggestion.product.name, systemImage: "plus.circle")
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Label(suggestion.product.name, systemImage: "plus.circle")
+                                        if let reason = suggestion.reason {
+                                            Text(reason.displayText).font(.footnote).foregroundStyle(.secondary)
+                                        }
+                                    }
                                     Spacer()
                                     Text("×\(suggestion.quantity)")
                                         .foregroundStyle(.secondary)
@@ -66,6 +71,7 @@ struct ShoppingPreparationView: View {
                             }
                             .buttonStyle(.borderless)
                             .accessibilityLabel("הוספת \(suggestion.product.name)")
+                            .accessibilityHint(suggestion.reason?.displayText ?? "")
                             Button("דחיית \(suggestion.product.name)", systemImage: "minus.circle") {
                                 store.deferSuggestion(suggestion)
                             }

@@ -166,6 +166,21 @@ final class GroceryDecisionTests: XCTestCase {
             try context(data).revisionData(includeSuppressions: false))
     }
 
+    func testRecommendationReasonIsOnlyShownWhileSupported() {
+        var data = fixture(products: 2)
+        let recommended = data.products[0].id
+        let active = data.products[1].id
+        data.purchases[1].purchasedAt = data.purchases[0].purchasedAt
+        data.items = [ShoppingItem(id: UUID(), productID: active, quantity: 1, addedAt: now)]
+        let batch = GroceryDecisionBatch(listID: listID, revision: "r", generatedAt: now,
+            provider: .jev, sponsor: "sample", sponsorID: "device", recommendations: [recommended],
+            reasons: [recommended: .boughtWithActiveItem])
+        XCTAssertEqual(context(data).suggestions(from: batch, in: data).first?.reason, .boughtWithActiveItem)
+        data.items = []
+        XCTAssertEqual(context(data).suggestions(from: batch, in: data).count, 1)
+        XCTAssertNil(context(data).suggestions(from: batch, in: data).first?.reason)
+    }
+
     func testMockModelOrderDrivesVisibleResultsAndLiveSuppression() async throws {
         var data = fixture(products: 3)
         let input = context(data)
