@@ -20,6 +20,55 @@ final class SharedListBindingTests: XCTestCase {
         XCTAssertFalse(keys.contains("list_\(privateID.uuidString)"))
     }
 
+    func testReviewedIdentityAndUndoSyncAlongsidePartnerCheckOff() throws {
+        let listID = UUID()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let source = Product(id: UUID(), name: "פטרוזליה", usualQuantity: 1)
+        let target = Product(id: UUID(), name: "פטרוזיליה", usualQuantity: 1)
+        let item = ShoppingItem(id: UUID(), productID: source.id, quantity: 2, addedAt: start, listID: listID)
+        let previous = Purchase(id: UUID(), productID: target.id, quantity: 1,
+            purchasedAt: start, sourceItemID: UUID(), listID: listID)
+        let initial = ShoppingData(lists: [ShoppingList(id: listID, name: "ביחד")],
+            products: [source, target], items: [item], purchases: [previous])
+        var owner = SyncJournal(), participant = SyncJournal()
+        owner.seed(initial, at: start)
+        participant.seed(initial, at: start)
+        var ownerData = initial, participantData = initial
+
+        let review = ProductLearning.Review(source: source, target: target,
+            listID: listID, model: "test", now: start.addingTimeInterval(1))
+        XCTAssertTrue(ProductLearning.apply(review, to: &ownerData))
+        owner.recordChanges(from: initial, to: ownerData, at: start.addingTimeInterval(1))
+        let productKey = "product_\(source.id.uuidString)"
+        let approval = try XCTUnwrap(owner.revisions[productKey])
+        XCTAssertTrue(SharedListBinding.keys(in: ownerData, listID: listID).contains(productKey))
+
+        var bought = Purchase(id: UUID(), productID: source.id, quantity: item.quantity,
+            purchasedAt: start.addingTimeInterval(2), sourceItemID: item.id, listID: listID)
+        bought.unit = "חבילות"
+        participantData.items.removeAll()
+        participantData.purchases.append(bought)
+        participant.recordChanges(from: initial, to: participantData, at: bought.purchasedAt)
+        for revision in participant.revisions.values { _ = owner.merge(revision, into: &ownerData) }
+        for revision in owner.revisions.values { _ = participant.merge(revision, into: &participantData) }
+        XCTAssertEqual(ProductLearning.groups(in: participantData, listID: listID)[source.id],
+            Set([source.id, target.id]))
+        XCTAssertEqual(Set(ownerData.purchases), Set([previous, bought]))
+        XCTAssertEqual(Set(participantData.purchases), Set([previous, bought]))
+        XCTAssertTrue(ownerData.items.isEmpty)
+
+        let beforeUndo = participantData
+        XCTAssertTrue(ProductLearning.undo(review.link, sourceID: source.id, in: &participantData))
+        participant.recordChanges(from: beforeUndo, to: participantData, at: start.addingTimeInterval(3))
+        let undo = try XCTUnwrap(participant.revisions[productKey])
+        _ = owner.merge(undo, into: &ownerData)
+        _ = owner.merge(approval, into: &ownerData)
+        XCTAssertEqual(ProductLearning.groups(in: ownerData, listID: listID)[source.id], Set([source.id]))
+        XCTAssertEqual(ownerData.products.first { $0.id == source.id },
+            participantData.products.first { $0.id == source.id })
+        XCTAssertEqual(Set(ownerData.purchases), Set([previous, bought]))
+    }
+
     func testDeletedRecordsKeepSharedRoutingAcrossRestart() throws {
         let listID = UUID()
         let item = ShoppingItem(id: UUID(), productID: UUID(), quantity: 1, addedAt: .now, listID: listID)

@@ -42,7 +42,36 @@ final class PredictionDiagnosticsTests: XCTestCase {
         XCTAssertEqual(report.evaluations.first?.productsInHistory, 1)
         XCTAssertEqual(report.evaluations.first?.eligibleProducts, 0)
         XCTAssertNil(report.evaluations.first?.cachedRecommendationCount)
-        XCTAssertEqual(report.schemaVersion, 2)
+        XCTAssertEqual(report.schemaVersion, 3)
+    }
+
+    func testCachedDecisionsAreExportedWithoutSponsorAndDistinguishDisplayFromStorage() throws {
+        let listID = ShoppingList.defaultID
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let product = Product(id: UUID(), name: "חלב", usualQuantity: 1)
+        let purchase = Purchase(id: UUID(), productID: product.id, quantity: 1,
+            purchasedAt: now.addingTimeInterval(-86400), sourceItemID: UUID())
+        var data = ShoppingData(products: [product], purchases: [purchase])
+        data.decisionBatches = [GroceryDecisionBatch(listID: listID, revision: "revision",
+            generatedAt: now, provider: .jev, sponsor: "private-sponsor",
+            sponsorID: "private-sponsor-id", recommendations: [product.id])]
+
+        func report(_ valid: Bool) -> PredictionDiagnostics {
+            PredictionDiagnostics(data: data, selectedListID: listID, now: now,
+                cacheValidity: [listID: valid])
+        }
+        let visible = report(true)
+        XCTAssertEqual(visible.evaluations.first?.cacheState, .displayable)
+        XCTAssertEqual(visible.evaluations.first?.cachedRecommendationProductIDs, [product.id])
+        XCTAssertEqual(visible.evaluations.first?.eligibleCachedRecommendationCount, 1)
+        XCTAssertFalse(String(decoding: try visible.encoded(), as: UTF8.self).contains("private-sponsor"))
+        XCTAssertEqual(report(false).evaluations.first?.cacheState, .stale)
+
+        data.items.append(ShoppingItem(id: UUID(), productID: product.id, quantity: 1, addedAt: now))
+        XCTAssertEqual(report(true).evaluations.first?.cacheState, .suppressed)
+        XCTAssertEqual(report(true).evaluations.first?.eligibleCachedRecommendationCount, 0)
+        data.decisionBatches[0].recommendations = []
+        XCTAssertEqual(report(true).evaluations.first?.cacheState, .empty)
     }
 
     func testReportIncludesEachListAndEmptySavedDraftWithoutChangingInput() throws {

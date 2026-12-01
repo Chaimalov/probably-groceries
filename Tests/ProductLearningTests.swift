@@ -17,6 +17,36 @@ final class ProductLearningTests: XCTestCase {
         return (ShoppingData(products: [a, b], purchases: purchases), a.id, b.id, now)
     }
 
+    func testApprovedIdentityIsReversibleAndPreservesPurchaseBytes() throws {
+        var (data, a, b, now) = fixture()
+        data.products[0].learningLinks = nil
+        let listID = ShoppingList.defaultID
+        let review = ProductLearning.Review(source: data.products[0], target: data.products[1],
+            listID: listID, model: "test", now: now)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let before = try encoder.encode(data.purchases)
+
+        var stale = data
+        stale.products[1].name = "ביצי שוקולד"
+        XCTAssertFalse(ProductLearning.apply(review, to: &stale))
+        var otherList = data
+        otherList.purchases[1].listID = UUID()
+        XCTAssertFalse(ProductLearning.apply(review, to: &otherList))
+
+        XCTAssertTrue(ProductLearning.apply(review, to: &data))
+        XCTAssertFalse(ProductLearning.apply(review, to: &data))
+        XCTAssertEqual(ProductLearning.groups(in: data, listID: listID)[a], Set([a, b]))
+        XCTAssertEqual(try encoder.encode(data.purchases), before)
+
+        let restored = try JSONDecoder().decode(ShoppingData.self, from: encoder.encode(data))
+        data = restored
+        XCTAssertTrue(ProductLearning.undo(review.link, sourceID: a, in: &data))
+        XCTAssertFalse(ProductLearning.undo(review.link, sourceID: a, in: &data))
+        XCTAssertEqual(ProductLearning.groups(in: data, listID: listID)[a], Set([a]))
+        XCTAssertEqual(try encoder.encode(data.purchases), before)
+    }
+
     func testLinkedNamesLearnFromCombinedHistoryAndYieldOneSuggestion() throws {
         let (data, a, _, now) = fixture()
         let restored = try JSONDecoder().decode(ShoppingData.self, from: JSONEncoder().encode(data))

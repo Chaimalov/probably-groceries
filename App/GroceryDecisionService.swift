@@ -16,6 +16,7 @@ final class GroceryDecisionService: ObservableObject {
         var listIDs: Set<UUID>; var sponsor: String
         var contractVersion: Int? = nil
     }
+    private var attempts: [UUID: PredictionDiagnostics.Attempt] = [:]
     private var connection: Connection?
     private var generation = UUID()
     private struct Outcome {
@@ -110,6 +111,8 @@ final class GroceryDecisionService: ObservableObject {
         return "ממתינים לעדכון ההמלצות"
     }
 
+    func latestAttempt(for listID: UUID) -> PredictionDiagnostics.Attempt? { attempts[listID] }
+
     func diagnostic(for listID: UUID) -> String? {
         outcomes[listID]?.message
     }
@@ -172,6 +175,7 @@ final class GroceryDecisionService: ObservableObject {
             guard saved == errSecSuccess else { throw GroceryDecisionError.keyStorage }
             connection = next; self.provider = provider
             outcomes.removeAll()
+            attempts.removeAll()
             lastRequestAt.removeAll()
             store.clearDecisionBatches(sponsorID: sponsorID)
             store.enableDecisionRecommendations()
@@ -183,13 +187,47 @@ final class GroceryDecisionService: ObservableObject {
         }
     }
 
+    func previewIdentities(store: ShoppingStore) async throws -> [ProductLearning.Review] {
+        let listID = store.selectedListID
+        guard let connection, sponsors(listID), online, !busy, task == nil,
+              store.canGenerateRecommendations(for: listID) else { throw GroceryDecisionError.unavailable }
+        if let error = providerCooldown(for: connection.provider, now: .now) { throw error }
+        let current = generation
+        let data = store.data
+        connecting = true
+        busy = true
+        defer {
+            if generation == current {
+                connecting = false
+                busy = false
+                schedule(store: store)
+            }
+        }
+        do {
+            let pairs = try await GroceryDecisionClient(session: session).previewIdentities(
+                provider: connection.provider, key: connection.key, data: data, listID: listID)
+            try Task.checkCancellation()
+            guard generation == current, online, store.selectedListID == listID,
+                  store.canGenerateRecommendations(for: listID) else { throw CancellationError() }
+            let products = Dictionary(data.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return pairs.compactMap { pair in
+                guard let source = products[pair.source], let target = products[pair.target] else { return nil }
+                return ProductLearning.Review(source: source, target: target, listID: listID,
+                    model: connection.provider.model, now: .now)
+            }
+        } catch {
+            if generation == current { recordProviderCooldown(error, provider: connection.provider, now: .now) }
+            throw error
+        }
+    }
+
     func disconnect(store: ShoppingStore) throws {
         let result = SecItemDelete(keychainQuery as CFDictionary)
         guard result == errSecSuccess || result == errSecItemNotFound else { throw GroceryDecisionError.keyStorage }
         generation = UUID(); task?.cancel(); task = nil
         activeListID = nil
         connecting = false; busy = false
-        connection = nil; provider = nil; outcomes.removeAll()
+        connection = nil; provider = nil; outcomes.removeAll(); attempts.removeAll()
         store.clearDecisionBatches(sponsorID: sponsorID)
     }
 
@@ -221,6 +259,20 @@ final class GroceryDecisionService: ObservableObject {
                     if let store { self.schedule(store: store) }
                 }
             }
+            var started: Date?
+            var requestCount = 0
+            var requestBytes = 0
+            @MainActor
+            func record(_ result: PredictionDiagnostics.Attempt.Result, returnedCount: Int? = nil) {
+                guard self.generation == current, let started else { return }
+                self.attempts[listID] = PredictionDiagnostics.Attempt(
+                    trigger: force ? "forcedRefresh" : "scheduledRefresh",
+                    provider: connection.provider, model: connection.provider.model,
+                    contractVersion: GroceryDecisionContext.version,
+                    requestCount: requestCount, requestBytes: requestBytes,
+                    elapsedSeconds: max(0, Date.now.timeIntervalSince(started)),
+                    result: result, returnedCount: returnedCount)
+            }
             do {
                 try await Task.sleep(for: .seconds(1))
                 try Task.checkCancellation()
@@ -229,20 +281,35 @@ final class GroceryDecisionService: ObservableObject {
                 self.lastRequestAt[listID] = .now
                 let usage = GroceryDecisionUsage(defaults: self.defaults)
                 try usage.requireCapacity(at: .now)
+                started = .now
                 let ids = try await GroceryDecisionClient(session: self.session).evaluate(
-                    provider: connection.provider, key: connection.key, context: context)
+                    provider: connection.provider, key: connection.key, context: context) { byteCount in
+                    requestCount += 1
+                    requestBytes += byteCount
+                }
                 try Task.checkCancellation()
-                guard self.generation == current, self.isCurrent(store, listID: listID, revision: revision) else { return }
+                guard self.generation == current, self.isCurrent(store, listID: listID, revision: revision) else {
+                    record(.superseded, returnedCount: ids.count)
+                    return
+                }
                 let saved = store.saveDecisionBatch(GroceryDecisionBatch(listID: listID, revision: revision,
                     generatedAt: .now, provider: connection.provider,
                     sponsor: connection.sponsor.isEmpty ? "שותף ברשימה" : connection.sponsor,
                     sponsorID: self.sponsorID, recommendations: ids, historyRevision: historyRevision))
                 if saved { usage.recordSavedBatch(at: .now) }
+                record(saved ? (ids.isEmpty ? .savedEmpty : .savedRecommendations) : .persistenceFailed,
+                       returnedCount: ids.count)
                 self.outcomes[listID] = saved
                     ? Outcome(message: ids.isEmpty ? "הספק לא הציע מוצרים הפעם" : "המלצות עודכנו")
                     : Outcome(message: "ההמלצות לא נשמרו במכשיר", retryAt: .now.addingTimeInterval(60))
-            } catch is CancellationError { } catch {
+            } catch is CancellationError {
+                record(.superseded)
+            } catch {
                 guard self.generation == current else { return }
+                switch error as? GroceryDecisionError {
+                case .invalidResponse, .malformedResponse: record(.invalidOutput)
+                default: record(.providerFailed)
+                }
                 let failures = min(6, (self.outcomes[listID]?.failures ?? 0) + 1)
                 let retry: TimeInterval
                 self.recordProviderCooldown(error, provider: connection.provider, now: .now)

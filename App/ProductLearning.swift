@@ -15,9 +15,80 @@ struct ProductLearningLink: Codable, Hashable {
 }
 
 enum ProductLearning {
-    static func candidates(for source: Product, in data: ShoppingData, listID: UUID) -> [Product] {
-        let scoped = Set(data.items.filter { $0.listID == listID }.map(\.productID)
+    static let reviewedPolicy = "product-identity-reviewed-v1"
+
+    struct Review: Hashable {
+        let sourceID: UUID
+        let link: ProductLearningLink
+
+        init(source: Product, target: Product, listID: UUID, model: String, now: Date) {
+            sourceID = source.id
+            link = ProductLearningLink(listID: listID, targetID: target.id,
+                sourceName: source.name, targetName: target.name,
+                sourceUnit: source.preferredUnit, targetUnit: target.preferredUnit,
+                model: model, policyVersion: ProductLearning.reviewedPolicy,
+                probability: 0, confidence: 0, createdAt: now)
+        }
+    }
+
+    static func apply(_ review: Review, to data: inout ShoppingData) -> Bool {
+        let link = review.link
+        let scoped = observedIDs(in: data, listID: link.listID)
+        guard data.lists.contains(where: { $0.id == link.listID }),
+              review.sourceID != link.targetID,
+              scoped.contains(review.sourceID), scoped.contains(link.targetID),
+              !data.lists.contains(where: { list in
+                  guard list.id != link.listID else { return false }
+                  let other = observedIDs(in: data, listID: list.id)
+                  return other.contains(review.sourceID) || other.contains(link.targetID)
+                      || data.deferrals.contains {
+                          $0.listID == list.id && ($0.productID == review.sourceID || $0.productID == link.targetID)
+                      }
+              }),
+              let index = data.products.firstIndex(where: { $0.id == review.sourceID }),
+              let target = data.products.first(where: { $0.id == link.targetID }),
+              link.policyVersion == reviewedPolicy,
+              valid(link, source: data.products[index], target: target),
+              groups(in: data, listID: link.listID)[review.sourceID]?.contains(link.targetID) == false
+        else { return false }
+        // An older proposal for this endpoint must not overwrite a newer review.
+        var links = data.products[index].learningLinks ?? []
+        guard !links.contains(where: {
+            $0.listID == link.listID && $0.targetID == link.targetID && $0.createdAt >= link.createdAt
+        }) else { return false }
+        links.removeAll { $0.listID == link.listID && $0.targetID == link.targetID }
+        links.append(link)
+        data.products[index].learningLinks = links
+        return true
+    }
+
+    static func undo(_ link: ProductLearningLink, sourceID: UUID, in data: inout ShoppingData) -> Bool {
+        guard link.policyVersion == reviewedPolicy, data.lists.contains(where: { $0.id == link.listID }),
+              let index = data.products.firstIndex(where: { $0.id == sourceID }),
+              var links = data.products[index].learningLinks,
+              let linkIndex = links.firstIndex(of: link) else { return false }
+        links.remove(at: linkIndex)
+        data.products[index].learningLinks = links.isEmpty ? nil : links
+        return true
+    }
+
+    private static func observedIDs(in data: ShoppingData, listID: UUID) -> Set<UUID> {
+        Set(data.items.filter { $0.listID == listID }.map(\.productID)
             + data.purchases.filter { $0.listID == listID }.map(\.productID))
+    }
+
+    private static func valid(_ link: ProductLearningLink, source: Product, target: Product) -> Bool {
+        guard source.name == link.sourceName, target.name == link.targetName,
+              source.preferredUnit == link.sourceUnit, target.preferredUnit == link.targetUnit else { return false }
+        if link.policyVersion == reviewedPolicy {
+            return link.sourceUnit == link.targetUnit
+        }
+        return link.sourceUnit == link.targetUnit && link.policyVersion == "product-identity-v1"
+            && link.probability >= 0.98 && link.confidence >= 0.9
+    }
+
+    static func candidates(for source: Product, in data: ShoppingData, listID: UUID) -> [Product] {
+        let scoped = observedIDs(in: data, listID: listID)
         let left = normalized(source.name)
         let words = Set(left.split(separator: " "))
         var scored: [(product: Product, distance: Double)] = []
@@ -64,11 +135,7 @@ enum ProductLearning {
         for source in data.products where scoped.contains(source.id) {
             for link in source.learningLinks ?? [] where link.listID == listID {
                 guard scoped.contains(link.targetID), let target = products[link.targetID],
-                      source.name == link.sourceName, target.name == link.targetName,
-                      source.preferredUnit == link.sourceUnit, target.preferredUnit == link.targetUnit,
-                      link.sourceUnit == link.targetUnit,
-                      link.policyVersion == "product-identity-v1",
-                      link.probability >= 0.98, link.confidence >= 0.9 else { continue }
+                      valid(link, source: source, target: target) else { continue }
                 adjacency[source.id, default: []].insert(target.id)
                 adjacency[target.id, default: []].insert(source.id)
             }
