@@ -187,6 +187,39 @@ final class GroceryDecisionService: ObservableObject {
         }
     }
 
+    func previewIdentities(store: ShoppingStore) async throws -> [(source: String, target: String)] {
+        let listID = store.selectedListID
+        guard let connection, sponsors(listID), online, !busy, task == nil,
+              store.canGenerateRecommendations(for: listID) else { throw GroceryDecisionError.unavailable }
+        if let error = providerCooldown(for: connection.provider, now: .now) { throw error }
+        let current = generation
+        let data = store.data
+        connecting = true
+        busy = true
+        defer {
+            if generation == current {
+                connecting = false
+                busy = false
+                schedule(store: store)
+            }
+        }
+        do {
+            let pairs = try await GroceryDecisionClient(session: session).previewIdentities(
+                provider: connection.provider, key: connection.key, data: data, listID: listID)
+            try Task.checkCancellation()
+            guard generation == current, online, store.selectedListID == listID,
+                  store.canGenerateRecommendations(for: listID) else { throw CancellationError() }
+            let products = Dictionary(data.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return pairs.compactMap { pair in
+                guard let source = products[pair.source], let target = products[pair.target] else { return nil }
+                return (source.name, target.name)
+            }
+        } catch {
+            if generation == current { recordProviderCooldown(error, provider: connection.provider, now: .now) }
+            throw error
+        }
+    }
+
     func disconnect(store: ShoppingStore) throws {
         let result = SecItemDelete(keychainQuery as CFDictionary)
         guard result == errSecSuccess || result == errSecItemNotFound else { throw GroceryDecisionError.keyStorage }

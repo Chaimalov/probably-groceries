@@ -10,6 +10,8 @@ struct GroceryDecisionSettings: View {
     @State private var consent = false
     @State private var testing = false
     @State private var message: String?
+    @State private var identityPreview: [String]?
+    @State private var reviewingIdentities = false
     @State private var operation: Task<Void, Never>?
 
     var body: some View {
@@ -76,6 +78,35 @@ struct GroceryDecisionSettings: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                if service.sponsors(store.selectedListID) {
+                    Section("בדיקת כפילויות") {
+                        Text("בדיקה מקדימה שולחת שמות ויחידות לספק המחובר. היא בודקת עד 80 מוצרים עם התאמות אפשריות, בעדיפות למוצרים שברשימה הפעילה.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("בדיקת כפילויות ברשימה") {
+                            reviewingIdentities = true
+                            identityPreview = nil
+                            message = nil
+                            operation = Task { @MainActor in
+                                defer { reviewingIdentities = false }
+                                do {
+                                    let pairs = try await service.previewIdentities(store: store)
+                                    identityPreview = pairs.map { "\($0.source) ← \($0.target)" }
+                                } catch is CancellationError { } catch {
+                                    message = (error as? GroceryDecisionError)?.errorDescription
+                                        ?? "לא הצלחנו לבדוק כפילויות. אפשר לנסות שוב."
+                                }
+                            }
+                        }
+                        .disabled(testing || reviewingIdentities || service.busy || !service.online)
+                        if reviewingIdentities { ProgressView("בודק מוצרים…") }
+                        if let identityPreview {
+                            if identityPreview.isEmpty { Text("לא נמצאו כפילויות בין המוצרים שנבדקו.") }
+                            ForEach(identityPreview.indices, id: \.self) { index in
+                                Text(identityPreview[index])
+                            }
+                        }
+                    }
+                }
                 Section {
                     Link("ניהול החשבון אצל הספק", destination: provider == .openAI
                          ? URL(string: "https://platform.openai.com/settings/organization/billing/overview")!
@@ -87,6 +118,10 @@ struct GroceryDecisionSettings: View {
             .navigationTitle("המלצות חכמות")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("סיום") { dismiss() } } }
             .onAppear { provider = service.provider ?? .openAI; sponsor = service.sponsorName }
+            .onChange(of: store.selectedListID) { _, _ in
+                operation?.cancel()
+                identityPreview = nil
+            }
             .onDisappear { operation?.cancel(); key = "" }
         }
     }

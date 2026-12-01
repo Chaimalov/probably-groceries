@@ -60,6 +60,40 @@ final class GroceryDecisionTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testIdentityPreviewAsksProviderAndExcludesOtherList() async throws {
+        let first = Product(id: UUID(), name: "פטרוזיליה", usualQuantity: 1)
+        let second = Product(id: UUID(), name: "פטרוזליה", usualQuantity: 1)
+        let other = Product(id: UUID(), name: "private-pטרוזיליה", usualQuantity: 1)
+        let data = ShoppingData(products: [first, second, other], items: [
+            ShoppingItem(id: UUID(), productID: first.id, quantity: 1, addedAt: now),
+            ShoppingItem(id: UUID(), productID: second.id, quantity: 1, addedAt: now),
+            ShoppingItem(id: UUID(), productID: other.id, quantity: 1, addedAt: now, listID: UUID())
+        ])
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [GroceryDecisionMockProtocol.self]
+        let session = URLSession(configuration: config)
+        GroceryDecisionMockProtocol.headers = [:]
+        GroceryDecisionMockProtocol.respond = { request in
+            let body = try self.body(of: request)
+            let content = String(decoding: body, as: UTF8.self)
+            XCTAssertFalse(content.contains("private-"))
+            XCTAssertFalse(content.contains(first.id.uuidString))
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let questions = try self.questions(json, provider: .jev)
+            XCTAssertEqual(questions.count, 2)
+            XCTAssertTrue(questions.values.allSatisfy { $0.count == 2 && $0.contains("none") })
+            let choices = try questions.mapValues { try XCTUnwrap($0.first(where: { $0 != "none" })) }
+            return try self.reply(.jev, choices: choices)
+        }
+        defer { session.invalidateAndCancel(); GroceryDecisionMockProtocol.respond = nil }
+        let pairs = try await GroceryDecisionClient(session: session).previewIdentities(
+            provider: .jev, key: "synthetic-key", data: data, listID: listID)
+        XCTAssertEqual(pairs.count, 1)
+        XCTAssertEqual(Set(pairs.flatMap { [$0.source, $0.target] }), [first.id, second.id])
+        XCTAssertEqual(data.items.count, 3)
+    }
+
     func testMockModelOrderDrivesVisibleResultsAndLiveSuppression() async throws {
         var data = fixture(products: 3)
         let input = context(data)
