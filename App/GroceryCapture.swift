@@ -103,7 +103,15 @@ extension ShoppingData {
             GroceryCapture.normalize($0.name) == normalized &&
             productScope.contains($0.id)
         }) {
-            productID = existing.id
+            let aliases = (ProductLearning.groups(in: self, listID: listID)[existing.id] ?? [])
+                .intersection(productScope)
+            let activeAlias = items.contains { $0.listID == listID && aliases.contains($0.productID) }
+            if aliases.count > 1, !activeAlias, unit == nil || unit == existing.preferredUnit,
+               let representative = ProductLearning.representative(of: aliases, in: self, listID: listID) {
+                productID = representative
+            } else {
+                productID = existing.id
+            }
             if let category, !category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                let index = products.firstIndex(where: { $0.id == productID }) {
                 products[index].category = category.trimmingCharacters(in: .whitespacesAndNewlines)

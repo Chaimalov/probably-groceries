@@ -47,6 +47,20 @@ final class ProductLearningTests: XCTestCase {
         XCTAssertEqual(try encoder.encode(data.purchases), before)
     }
 
+    func testCaptureReusesConfirmedAliasWithoutAddingToAnotherActiveRow() {
+        var (data, canonical, alias, _) = fixture()
+        let listID = ShoppingList.defaultID
+        let scope: Set<UUID> = [canonical, alias]
+        let first = data.insertItem(name: "בייצים", quantity: 1, category: nil, department: nil,
+            urgent: false, listID: listID, productScope: scope)
+        XCTAssertEqual(first?.productID, canonical)
+        let second = data.insertItem(name: "בייצים", quantity: 2, category: nil, department: nil,
+            urgent: false, listID: listID, productScope: scope)
+        XCTAssertEqual(second?.productID, alias)
+        XCTAssertEqual(data.items.map(\.quantity), [1, 2])
+        XCTAssertEqual(data.products.count, 2)
+    }
+
     func testLinkedNamesLearnFromCombinedHistoryAndYieldOneSuggestion() throws {
         let (data, a, _, now) = fixture()
         let restored = try JSONDecoder().decode(ShoppingData.self, from: JSONEncoder().encode(data))
