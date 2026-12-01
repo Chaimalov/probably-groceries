@@ -166,6 +166,31 @@ final class GroceryDecisionTests: XCTestCase {
             try context(data).revisionData(includeSuppressions: false))
     }
 
+    func testModelQuantityMustBeObservedInTheCurrentUnit() {
+        var data = fixture()
+        let productID = data.products[0].id
+        data.products[0].preferredUnit = "חבילות"
+        data.purchases[0].unit = "חבילות"
+        var older = data.purchases[0]
+        older.id = UUID()
+        older.purchasedAt = now.addingTimeInterval(-3 * 86400)
+        older.quantity = 4
+        data.purchases.append(older)
+        var otherUnit = older
+        otherUnit.id = UUID()
+        otherUnit.quantity = 8
+        otherUnit.unit = "ליטר"
+        data.purchases.append(otherUnit)
+        var batch = GroceryDecisionBatch(listID: listID, revision: "r", generatedAt: now,
+            provider: .jev, sponsor: "sample", sponsorID: "device", recommendations: [productID],
+            suggestedQuantities: [productID: 4])
+        let input = context(data)
+        XCTAssertEqual(input.supportedQuantities(for: productID), [2, 4])
+        XCTAssertEqual(input.suggestions(from: batch, in: data).first?.quantity, 4)
+        batch.suggestedQuantities = [productID: 8]
+        XCTAssertEqual(input.suggestions(from: batch, in: data).first?.quantity, 2)
+    }
+
     func testRecommendationReasonIsOnlyShownWhileSupported() {
         var data = fixture(products: 2)
         let recommended = data.products[0].id

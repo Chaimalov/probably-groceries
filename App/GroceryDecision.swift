@@ -43,6 +43,7 @@ struct GroceryDecisionBatch: Codable, Equatable {
     // Old batches decode, but lack the evidence digest for this contract.
     var historyRevision: String? = nil
     var reasons: [UUID: GroceryRecommendationReason]? = nil
+    var suggestedQuantities: [UUID: Int]? = nil
 }
 
 struct GroceryDecisionContext {
@@ -75,6 +76,7 @@ struct GroceryDecisionContext {
     let productIDs: [UUID]
     let eligible: [String]
     private let quantities: [UUID: Int]
+    private let quantityOptions: [UUID: [Int]]
 
     init(data: ShoppingData, listID: UUID, now: Date) {
         // Date and event bounds limit payload size. Every identity with an
@@ -89,10 +91,18 @@ struct GroceryDecisionContext {
         let products = Dictionary(data.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var representatives: [UUID: UUID] = [:]
         var history: [UUID: [Event]] = [:]
+        var options: [UUID: [Int]] = [:]
         func day(_ date: Date) -> Int { Int(floor(date.timeIntervalSince1970 / 86400)) }
         for purchase in purchases where products[purchase.productID] != nil {
             let id = representatives[purchase.productID] ?? purchase.productID
             for alias in groups[purchase.productID] ?? [purchase.productID] { representatives[alias] = id }
+            if purchase.unit == products[id]?.preferredUnit {
+                var amounts = options[id] ?? []
+                if amounts.count < 5, !amounts.contains(purchase.quantity) {
+                    amounts.append(purchase.quantity)
+                    options[id] = amounts
+                }
+            }
             history[id, default: []].append(Event(day: day(purchase.purchasedAt),
                 quantity: purchase.quantity, unit: purchase.unit.map { String($0.prefix(16)) }))
         }
@@ -120,7 +130,7 @@ struct GroceryDecisionContext {
             let label = "p\(index)"
             labels[id] = label
             let unit = product.preferredUnit.map { String($0.prefix(16)) }
-            quantities[id] = events.first { $0.unit == unit }?.quantity ?? 1
+            quantities[id] = options[id]?.first ?? 1
             let linkedNames = (groups[id] ?? []).subtracting([id]).compactMap {
                 products[$0].map { String($0.name.prefix(48)) }
             }.filter { $0 != product.name }.sorted()
@@ -141,6 +151,7 @@ struct GroceryDecisionContext {
             return !activeNames.contains(name) && !deferredNames.contains(name)
         }.compactMap { labels[$0] }
         self.quantities = quantities
+        self.quantityOptions = options
     }
 
     func productID(for label: String) -> UUID? {
@@ -179,6 +190,10 @@ struct GroceryDecisionContext {
             && batch.generatedAt <= now && now.timeIntervalSince(batch.generatedAt) < Self.lifetime
     }
 
+    func supportedQuantities(for productID: UUID) -> [Int] {
+        quantityOptions[productID] ?? []
+    }
+
     func supportedReasons(for productID: UUID) -> [GroceryRecommendationReason] {
         guard let index = productIDs.firstIndex(of: productID) else { return [] }
         let days = Set(state.products[index].events.map(\.day))
@@ -199,7 +214,10 @@ struct GroceryDecisionContext {
             guard allowed.contains(id), let product = products[id], let quantity = quantities[id],
                   names.insert(GroceryCapture.normalize(product.name)).inserted else { return nil }
             let reason = (batch.reasons?[id]).flatMap { supportedReasons(for: id).contains($0) ? $0 : nil }
-            return Suggestion(product: product, quantity: quantity, reason: reason)
+            let proposed = (batch.suggestedQuantities?[id]).flatMap {
+                supportedQuantities(for: id).contains($0) ? $0 : nil
+            }
+            return Suggestion(product: product, quantity: proposed ?? quantity, reason: reason)
         }
     }
 }
