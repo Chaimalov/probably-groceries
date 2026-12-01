@@ -94,6 +94,40 @@ final class GroceryDecisionTests: XCTestCase {
         XCTAssertEqual(data.items.count, 3)
     }
 
+    func testSectionDecisionsRequireCurrentUnassignedItemsAndExistingSections() {
+        let product = Product(id: UUID(), name: "חסה", usualQuantity: 1)
+        let item = ShoppingItem(id: UUID(), productID: product.id, quantity: 2, addedAt: now)
+        let list = ShoppingList(id: listID, name: "קניות", sections: ["ירקות"])
+        let original = ShoppingData(lists: [list], products: [product], items: [item])
+        let valid = GrocerySectionDecision(item: item, productName: product.name, section: "ירקות")
+        let invalid = GrocerySectionDecision(item: item, productName: product.name, section: "חדש")
+        var data = original
+        XCTAssertFalse(GrocerySectionDecision.apply([valid, invalid], listID: listID, to: &data))
+        XCTAssertEqual(data.items, original.items)
+        XCTAssertFalse(GrocerySectionDecision.apply([invalid], listID: listID, to: &data))
+        data.items[0].manualOrder = 0
+        XCTAssertFalse(GrocerySectionDecision.apply([valid], listID: listID, to: &data))
+        data = original
+        XCTAssertTrue(GrocerySectionDecision.apply([valid], listID: listID, to: &data))
+        XCTAssertEqual(data.items[0].sectionName, "ירקות")
+        XCTAssertEqual(data.items[0].quantity, 2)
+        XCTAssertFalse(GrocerySectionDecision.apply([valid], listID: listID, to: &data))
+    }
+
+    func testRouteDecisionRequiresCurrentPermutationAndPreservesManualItemOrder() {
+        let list = ShoppingList(id: listID, name: "קניות", sections: ["ירקות", "לחם"])
+        var item = ShoppingItem(id: UUID(), productID: UUID(), quantity: 1, addedAt: now)
+        item.manualOrder = 4
+        var data = ShoppingData(lists: [list], items: [item])
+        let invalid = GroceryRouteDecision(listID: listID, current: list.sections, proposed: ["לחם", "לחם"])
+        XCTAssertFalse(invalid.apply(to: &data))
+        let valid = GroceryRouteDecision(listID: listID, current: list.sections, proposed: ["לחם", "ירקות"])
+        XCTAssertTrue(valid.apply(to: &data))
+        XCTAssertEqual(data.lists[0].sections, ["לחם", "ירקות"])
+        XCTAssertEqual(data.items, [item])
+        XCTAssertFalse(valid.apply(to: &data))
+    }
+
     func testMockModelOrderDrivesVisibleResultsAndLiveSuppression() async throws {
         var data = fixture(products: 3)
         let input = context(data)

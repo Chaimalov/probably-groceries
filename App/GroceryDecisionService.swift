@@ -188,12 +188,39 @@ final class GroceryDecisionService: ObservableObject {
     }
 
     func previewIdentities(store: ShoppingStore) async throws -> [ProductLearning.Review] {
+        try await review(store: store) { client, connection, data, listID in
+            let pairs = try await client.previewIdentities(
+                provider: connection.provider, key: connection.key, data: data, listID: listID)
+            let products = Dictionary(data.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return pairs.compactMap { pair in
+                guard let source = products[pair.source], let target = products[pair.target] else { return nil }
+                return ProductLearning.Review(source: source, target: target, listID: listID,
+                    model: connection.provider.model, now: .now)
+            }
+        }
+    }
+
+    func previewSections(store: ShoppingStore) async throws -> [GrocerySectionDecision] {
+        try await review(store: store) { client, connection, data, listID in
+            try await client.previewSections(provider: connection.provider, key: connection.key,
+                data: data, listID: listID)
+        }
+    }
+
+    func previewRoute(store: ShoppingStore) async throws -> GroceryRouteDecision? {
+        try await review(store: store) { client, connection, data, listID in
+            try await client.previewRoute(provider: connection.provider, key: connection.key,
+                data: data, listID: listID)
+        }
+    }
+
+    private func review<Result>(store: ShoppingStore, operation: @MainActor
+        (GroceryDecisionClient, Connection, ShoppingData, UUID) async throws -> Result) async throws -> Result {
         let listID = store.selectedListID
         guard let connection, sponsors(listID), online, !busy, task == nil,
               store.canGenerateRecommendations(for: listID) else { throw GroceryDecisionError.unavailable }
         if let error = providerCooldown(for: connection.provider, now: .now) { throw error }
         let current = generation
-        let data = store.data
         connecting = true
         busy = true
         defer {
@@ -204,17 +231,11 @@ final class GroceryDecisionService: ObservableObject {
             }
         }
         do {
-            let pairs = try await GroceryDecisionClient(session: session).previewIdentities(
-                provider: connection.provider, key: connection.key, data: data, listID: listID)
+            let result = try await operation(GroceryDecisionClient(session: session), connection, store.data, listID)
             try Task.checkCancellation()
             guard generation == current, online, store.selectedListID == listID,
                   store.canGenerateRecommendations(for: listID) else { throw CancellationError() }
-            let products = Dictionary(data.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            return pairs.compactMap { pair in
-                guard let source = products[pair.source], let target = products[pair.target] else { return nil }
-                return ProductLearning.Review(source: source, target: target, listID: listID,
-                    model: connection.provider.model, now: .now)
-            }
+            return result
         } catch {
             if generation == current { recordProviderCooldown(error, provider: connection.provider, now: .now) }
             throw error

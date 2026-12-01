@@ -970,6 +970,20 @@ final class ShoppingStore: ObservableObject {
         if !alreadyLearned || refined { persist() }
     }
 
+    func approveSections(_ decisions: [GrocerySectionDecision]) -> Bool {
+        let listID = selectedListID
+        guard canEditIdentity(in: listID),
+              GrocerySectionDecision.apply(decisions, listID: listID, to: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
+    func approveRoute(_ decision: GroceryRouteDecision) -> Bool {
+        guard canEditIdentity(in: decision.listID), decision.apply(to: &data) else { return false }
+        persist()
+        return storageError == nil
+    }
+
     func approveIdentity(_ review: ProductLearning.Review) -> Bool {
         guard canEditIdentity(in: review.link.listID),
               ProductLearning.apply(review, to: &data) else { return false }

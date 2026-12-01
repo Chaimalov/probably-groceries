@@ -210,3 +210,53 @@ enum GroceryDecisionError: Error, LocalizedError {
         }
     }
 }
+
+
+struct GrocerySectionDecision: Hashable {
+    let item: ShoppingItem
+    let productName: String
+    let section: String
+
+    static func candidates(in data: ShoppingData, listID: UUID) -> [ShoppingItem] {
+        data.items.filter {
+            $0.listID == listID && $0.sectionName == nil && $0.manualOrder == nil
+        }
+    }
+
+    static func apply(_ decisions: [Self], listID: UUID, to data: inout ShoppingData) -> Bool {
+        let sections = Set(data.sectionNames(in: listID))
+        let eligible = Set(candidates(in: data, listID: listID))
+        guard !decisions.isEmpty, Set(decisions.map { $0.item.id }).count == decisions.count,
+              decisions.allSatisfy({ decision in
+                  eligible.contains(decision.item) && decision.section != "אחר"
+                    && sections.contains(decision.section)
+                    && data.products.contains {
+                        $0.id == decision.item.productID && $0.name == decision.productName
+                    }
+              }) else { return false }
+        let destinations = Dictionary(uniqueKeysWithValues: decisions.map { ($0.item.id, $0.section) })
+        for index in data.items.indices {
+            if let section = destinations[data.items[index].id] {
+                data.items[index].sectionName = section
+                data.items[index].needsVoiceAisle = nil
+            }
+        }
+        return true
+    }
+}
+
+
+struct GroceryRouteDecision {
+    let listID: UUID
+    let current: [String]
+    let proposed: [String]
+
+    func apply(to data: inout ShoppingData) -> Bool {
+        guard current != proposed, proposed.count == current.count, Set(proposed) == Set(current),
+              let index = data.lists.firstIndex(where: { $0.id == listID }),
+              data.sectionNames(in: listID).filter({ $0 != "אחר" }) == current
+        else { return false }
+        data.lists[index].sections = proposed
+        return true
+    }
+}
