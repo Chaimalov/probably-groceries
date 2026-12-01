@@ -228,6 +228,7 @@ final class GroceryDecisionService: ObservableObject {
             var started: Date?
             var requestCount = 0
             var requestBytes = 0
+            @MainActor
             func record(_ result: PredictionDiagnostics.Attempt.Result, returnedCount: Int? = nil) {
                 guard self.generation == current, let started else { return }
                 self.attempts[listID] = PredictionDiagnostics.Attempt(
