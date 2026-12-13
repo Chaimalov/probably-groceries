@@ -22,18 +22,17 @@ final class ProbablyGroceriesUITests: XCTestCase {
         app.launchEnvironment["UITEST_FIXTURE_JSON"] = String(data: try JSONSerialization.data(withJSONObject: fixture), encoding: .utf8)
         app.launch()
         defer { app.terminate() }
-        let heading = app.staticTexts["shopping-heading"]
-        XCTAssertTrue(heading.waitForExistence(timeout: 10))
-        let start = heading.frame.minY
+        let proposal = app.buttons["proposal-edit"]
+        XCTAssertTrue(proposal.waitForExistence(timeout: 10))
+        let start = proposal.frame.minY
         app.swipeUp()
         app.swipeDown()
         app.swipeDown()
-        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertTrue(proposal.waitForExistence(timeout: 5))
         for _ in 0..<4 {
-            XCTAssertEqual(heading.frame.minY, start, accuracy: 2)
+            XCTAssertEqual(proposal.frame.minY, start, accuracy: 2)
             Thread.sleep(forTimeInterval: 0.12)
         }
-        let proposal = app.buttons["proposal-edit"]
         XCTAssertTrue(proposal.waitForExistence(timeout: 5))
         let point = proposal.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
         point.press(forDuration: 0.05, thenDragTo: point.withOffset(CGVector(dx: 104, dy: 0)))
@@ -69,7 +68,10 @@ final class ProbablyGroceriesUITests: XCTestCase {
         let field = app.textFields["inlineAddField"]
         capture(app, "01-list-IMG_1162")
         app.buttons["אפשרויות נוספות"].tap()
-        XCTAssertTrue(app.buttons["ארגון הרשימה"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["מקטע חדש"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["הצגת פרטי הרשימה"].exists)
+        XCTAssertFalse(app.buttons["ארגון הרשימה"].exists)
+        XCTAssertFalse(app.buttons["סידור מוצרים"].exists)
         capture(app, "02-menu-IMG_1163")
         // The presenting toolbar button becomes a PopUpButton while its native
         // menu is open. Dismiss through the unobstructed outside surface.
@@ -176,8 +178,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         let alert = app.alerts["רשימה חדשה לחנות"]
         alert.textFields["שם החנות"].typeText("Draft \(UUID().uuidString.prefix(6))")
         alert.buttons["יצירה"].tap()
-        app.buttons["אפשרויות נוספות"].tap()
-        app.buttons["ארגון הרשימה"].tap()
+        app.buttons["הוספת מוצר"].press(forDuration: 1)
         app.buttons.matching(identifier: "טיוטת קניות").firstMatch.tap()
         let field = app.textFields["מוצר נוסף"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -188,8 +189,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "החרגת", name)).firstMatch.tap()
         app.buttons.matching(identifier: "סגירה").firstMatch.tap()
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "נקנה", name)).firstMatch.exists)
-        app.buttons["אפשרויות נוספות"].tap()
-        app.buttons["ארגון הרשימה"].tap()
+        app.buttons["הוספת מוצר"].press(forDuration: 1)
         app.buttons.matching(identifier: "טיוטת קניות").firstMatch.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "החזרת", name)).firstMatch.waitForExistence(timeout: 5))
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "החזרת", name)).firstMatch.tap()
@@ -198,8 +198,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         let buy = bought.firstMatch
         XCTAssertTrue(buy.waitForExistence(timeout: 10))
         XCTAssertEqual(bought.count, 1)
-        app.buttons["אפשרויות נוספות"].tap()
-        app.buttons["ארגון הרשימה"].tap()
+        app.buttons["הוספת מוצר"].press(forDuration: 1)
         app.buttons.matching(identifier: "טיוטת קניות").firstMatch.tap()
         XCTAssertTrue(app.textFields["מוצר נוסף"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textFields["שם המוצר"].exists, "Confirmed draft must not reopen as unfinished")
@@ -257,7 +256,6 @@ final class ProbablyGroceriesUITests: XCTestCase {
         XCTAssertGreaterThan(alpha.frame.minY, gamma.frame.minY)
         for name in ["Drag One", "Drag Two"] {
             app.buttons["אפשרויות נוספות"].tap()
-            app.buttons["ארגון הרשימה"].tap()
         app.buttons["מקטע חדש"].tap()
             let sectionAlert = app.alerts["מקטע חדש"]
             XCTAssertTrue(sectionAlert.waitForExistence(timeout: 5))
@@ -340,7 +338,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["itemNoteField"].exists)
         buy.tap()
         XCTAssertTrue(app.buttons["ביטול"].waitForExistence(timeout: 10))
-        app.buttons["אפשרויות נוספות"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "בחירת חנות")).firstMatch.tap()
         app.buttons["הגדרות"].tap()
         app.switches["הצגת נקנו לאחרונה"].tap()
         app.buttons["סיום"].tap()
@@ -348,7 +346,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertFalse(app.buttons["ביטול"].exists, "Visibility preference should survive relaunch")
-        app.buttons["אפשרויות נוספות"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "בחירת חנות")).firstMatch.tap()
         app.buttons["הגדרות"].tap()
         app.switches["הצגת נקנו לאחרונה"].tap()
         app.buttons["סיום"].tap()
@@ -465,7 +463,6 @@ final class ProbablyGroceriesUITests: XCTestCase {
         let section = "Dairy \(UUID().uuidString.prefix(6))"
         let shop = "Corner \(UUID().uuidString.prefix(6))"
         app.buttons["אפשרויות נוספות"].tap()
-        app.buttons["ארגון הרשימה"].tap()
         app.buttons["מקטע חדש"].tap()
         let sectionAlert = app.alerts["מקטע חדש"]
         XCTAssertTrue(sectionAlert.waitForExistence(timeout: 10))
@@ -517,12 +514,8 @@ final class ProbablyGroceriesUITests: XCTestCase {
         XCTAssertTrue(header.exists, "Purchasing the last product must leave its section visible")
 
         app.buttons["אפשרויות נוספות"].tap()
-        app.buttons["סידור מוצרים"].tap()
-        let reorderScreenshot = XCTAttachment(screenshot: app.screenshot())
-        reorderScreenshot.name = "Native reorder handles"
-        reorderScreenshot.lifetime = .keepAlways
-        add(reorderScreenshot)
-        app.buttons["סיום"].tap()
+        XCTAssertFalse(app.buttons["סידור מוצרים"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
 
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "בחירת חנות")).firstMatch.tap()
         app.buttons["רשימה חדשה לחנות"].tap()
@@ -532,7 +525,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         alert.buttons["יצירה"].tap()
         XCTAssertTrue(app.navigationBars[shop].waitForExistence(timeout: 10))
 
-        app.buttons["אפשרויות נוספות"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "בחירת חנות")).firstMatch.tap()
         app.buttons["הגדרות"].tap()
         app.buttons["צבע וסמל הרשימה"].tap()
         let blue = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "blue")).firstMatch
@@ -542,7 +535,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         app.buttons["שמירה"].tap()
         app.terminate()
         app.launch()
-        app.buttons["אפשרויות נוספות"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "בחירת חנות")).firstMatch.tap()
         app.buttons["הגדרות"].tap()
         app.buttons["צבע וסמל הרשימה"].tap()
         XCTAssertTrue(blue.isSelected)
@@ -572,7 +565,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         completion.tap()
         XCTAssertTrue(app.buttons["נקנה " + item].waitForExistence(timeout: 5))
         app.buttons["סיום עריכה"].tap()
-        app.buttons["אפשרויות נוספות"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "בחירת חנות")).firstMatch.tap()
         app.buttons["הגדרות"].tap()
         XCTAssertTrue(app.switches["הצעות בזמן ההקלדה"].waitForExistence(timeout: 5))
         app.swipeUp()

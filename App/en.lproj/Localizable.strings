@@ -316,3 +316,5 @@
 "הוספה לרשימה" = "Add to List";
 "נקנה בכמה מועדים בעבר" = "Purchased on several different days";
 "נקנה ביום שבו נקנה גם מוצר מהרשימה" = "Previously bought on the same day as an item on this list";
+"הסתרת פריטים שנקנו" = "Hide Purchased";
+"הצגת פריטים שנקנו" = "Show Purchased";

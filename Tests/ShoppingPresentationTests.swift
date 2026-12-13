@@ -1,21 +1,6 @@
 import XCTest
 
 final class ShoppingPresentationTests: XCTestCase {
-    func testTitleDoesNotToggleDuringBounceOrThresholdJitter() {
-        for scale: CGFloat in [1, 2] {
-            var compact = false
-            var transitions = 0
-            for distance: CGFloat in [-40, 0, 30, 48, 52, 51, 53, 49, 40, 36, 38, 32, 0, -24, 0] {
-                let position = ShoppingTitlePosition(distance: distance * scale, titleHeight: 52 * scale)
-                let next = position.compactTitleVisible(previous: compact)
-                if next != compact { transitions += 1 }
-                compact = next
-            }
-            XCTAssertEqual(transitions, 2)
-            XCTAssertFalse(compact)
-        }
-    }
-
     private func item() -> ShoppingItem {
         ShoppingItem(id: UUID(), productID: UUID(), quantity: 1, addedAt: .now)
     }

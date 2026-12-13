@@ -38,7 +38,6 @@ struct ShoppingView: View {
     @State private var showingSearch = false
     @State private var searchReturnID: UUID?
     @State private var showingListDetails = false
-    @State private var showingSectionManagement = false
     @AppStorage("collapsedShoppingSections") private var savedCollapsedSections = "{}"
     @AppStorage("shoppingHapticsEnabled") private var hapticsEnabled = true
     @AppStorage("clarificationReadReplies") private var clarificationReceipts = "{}"
@@ -47,7 +46,6 @@ struct ShoppingView: View {
     @State private var editingSection: String?
     @State private var showingSectionEditor = false
     @State private var clarificationItem: ShoppingItem?
-    @State private var reordering = false
     @State private var listName = ""
     @State private var sectionName = ""
     @State private var collapsedSections: Set<String> = []
@@ -133,32 +131,11 @@ struct ShoppingView: View {
         .tint(listTint)
     }
 
-    @ScaledMetric(relativeTo: .largeTitle) private var titleHeight: CGFloat = 52
-    @State private var compactTitleVisible = false
-
-    // Keep the navigation bar a constant height. The large title travels
-    // with the list and the compact title only changes opacity.
-    private var listHeading: some View {
-        Text(store.currentList.name)
-            .font(.largeTitle.bold())
-            .foregroundStyle(listTint)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: titleHeight, alignment: .leading)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityHidden(compactTitleVisible)
-            .accessibilityIdentifier("shopping-heading")
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-            .selectionDisabled(true)
-    }
-
     private var shoppingContent: some View {
         NavigationStack {
             ScrollViewReader { scroll in
-                List(selection: reordering ? nil : $selectedItemIDs) {
-                    listHeading
-                    if displayItems.isEmpty && store.livingRows.isEmpty && !isAdding && !reordering && searchText.isEmpty && allSectionNames.count <= 1 {
+                List(selection: $selectedItemIDs) {
+                    if displayItems.isEmpty && store.livingRows.isEmpty && !isAdding && searchText.isEmpty && allSectionNames.count <= 1 {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("הרשימה פנויה")
                                 .font(.title3.weight(.semibold))
@@ -210,16 +187,12 @@ struct ShoppingView: View {
                                 if !collapsedSections.contains(section) {
                                     ForEach(items(in: section)) { item in
                                         itemRow(item)
-                                    .listRowBackground(Theme.canvas)
-                                            .moveDisabled(!reordering)
+                                            .listRowBackground(Theme.canvas)
                                             .listRowSeparator(.hidden, edges: .all)
                                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                                         if isAdding && composerSection == section && addingAfterID == item.id {
                                             inlineAddRow
                                         }
-                                    }
-                                    .onMove { source, destination in
-                                        store.move(from: source, to: destination, inSection: section)
                                     }
                                     proposalRows(section)
                                     if isAdding && composerSection == section && !items(in: section).contains(where: { $0.id == addingAfterID }) {
@@ -237,13 +210,9 @@ struct ShoppingView: View {
                             ForEach(visibleItems) { item in
                                 itemRow(item)
                                     .listRowBackground(Theme.canvas)
-                                    .moveDisabled(!reordering)
                                     .listRowSeparator(.hidden, edges: .all)
                                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                                 if isAdding && addingAfterID == item.id { inlineAddRow }
-                            }
-                            .onMove { source, destination in
-                                store.move(from: source, to: destination, inSection: nil)
                             }
                             proposalRows(nil)
                         }
@@ -304,22 +273,15 @@ struct ShoppingView: View {
                     }
                 }
                 .listStyle(.plain)
-                .onScrollGeometryChange(for: ShoppingTitlePosition.self) { geometry in
-                    ShoppingTitlePosition(distance: geometry.contentOffset.y + geometry.contentInsets.top,
-                                          titleHeight: titleHeight)
-                } action: { _, position in
-                    let visible = position.compactTitleVisible(previous: compactTitleVisible)
-                    if compactTitleVisible != visible { compactTitleVisible = visible }
-                }
                 .scrollContentBackground(.hidden)
                 .background { Theme.canvas.ignoresSafeArea() }
                 .listRowSeparator(.hidden, edges: .all)
                 .listSectionSeparator(.hidden, edges: .all)
                 .overlay {
                     TwoFingerSelectionGesture { from, to in
-                        guard !reordering else { return }
+                        let frames = itemFrames.snapshot()
                         let crossed = store.items.compactMap { item -> UUID? in
-                            guard let frame = itemFrames.frames[item.id],
+                            guard let frame = frames[item.id],
                                   frame.minY <= max(from.y, to.y),
                                   frame.maxY >= min(from.y, to.y),
                                   frame.minX <= to.x, frame.maxX >= to.x else { return nil }
@@ -366,8 +328,10 @@ struct ShoppingView: View {
                                 .tint(listTint)
                                 .accessibilityLabel("הוספת מוצר")
                                 .contextMenu {
+                                    Button("טיוטת קניות", systemImage: "square.and.pencil") { showingPreparation = true }
                                     Button("ייבוא מרכיבים ממתכון", systemImage: "book") { openRecipeImport() }
                                 }
+                                .accessibilityAction(named: Text("טיוטת קניות")) { showingPreparation = true }
                                 .accessibilityAction(named: Text("ייבוא מרכיבים ממתכון")) { openRecipeImport() }
                                 .keyboardShortcut("n", modifiers: .command)
                         }
@@ -379,7 +343,7 @@ struct ShoppingView: View {
                 .searchToolbarBehavior(.minimize)
                 .onChange(of: showingSearch) { _, searching in
                     if searching {
-                        searchReturnID = itemFrames.frames.filter { $0.value.maxY > 160 }
+                        searchReturnID = itemFrames.snapshot().filter { $0.value.maxY > 160 }
                             .min { $0.value.minY < $1.value.minY }?.key
                         if isAdding || editingNameID != nil { closeEditor() }
                     } else {
@@ -411,7 +375,6 @@ struct ShoppingView: View {
                     showingSearch = false
                     placeFilter = "הכול"
                     editMode = .inactive
-                    reordering = false
                     if request.openListOnly { return }
                     if let id = request.itemID,
                        let item = store.items.first(where: { $0.id == id }),
@@ -441,18 +404,17 @@ struct ShoppingView: View {
 
             }
             .fontDesign(.rounded)
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(store.currentList.name)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .principal) {
+                ToolbarItem(placement: .largeTitle) {
                     Text(store.currentList.name)
-                        .font(.headline)
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(listTint)
                         .lineLimit(1)
-                        .opacity(compactTitleVisible ? 1 : 0)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: compactTitleVisible)
-                        .accessibilityHidden(!compactTitleVisible)
-                        .allowsHitTesting(false)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("shopping-heading")
                 }
-                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarLeading) { listPicker }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("שיתוף הרשימה", systemImage: "person.2") { openSharing() }
@@ -477,7 +439,6 @@ struct ShoppingView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("סיום") {
                             selectedItemIDs.removeAll()
-                            reordering = false
                             editMode = .inactive
                         }
                     }
@@ -504,12 +465,6 @@ struct ShoppingView: View {
                 }
             }
             .sheet(isPresented: $showingListDetails) { ListAppearanceEditor(store: store) }
-            .sheet(isPresented: $showingSectionManagement) {
-                NavigationStack {
-                    SectionSettingsView(store: store)
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("סיום") { showingSectionManagement = false } } }
-                }
-            }
             .onAppear { restoreCollapsedSections() }
             .onChange(of: collapsedSections) { _, _ in persistCollapsedSections() }
             .sheet(isPresented: $showingSectionEditor) {
@@ -520,7 +475,6 @@ struct ShoppingView: View {
             .onChange(of: editMode) { _, mode in
                 if !mode.isEditing {
                     selectedItemIDs.removeAll()
-                    reordering = false
                 }
             }
             .onOpenURL { url in
@@ -607,33 +561,28 @@ struct ShoppingView: View {
 
     @ToolbarContentBuilder
     private func bottomActions() -> some ToolbarContent {
-if reordering {
-                        ToolbarItem(placement: .bottomBar) {
-                            Text("גרור את ידיות הסידור של המוצרים")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    } else if editMode.isEditing {
-                        ToolbarItem(placement: .bottomBar) {
-                            Text("\(selectedItemIDs.count) נבחרו")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        ToolbarSpacer(.flexible, placement: .bottomBar)
-                        ToolbarItemGroup(placement: .bottomBar) {
-                            Button(selectionFullyUrgent ? "הסר דגל" : "דגל",
-                                   systemImage: selectionFullyUrgent ? "flag.slash" : "flag.fill") {
-                                store.setUrgent(!selectionFullyUrgent, for: selectedItemIDs)
-                                selectedItemIDs.removeAll()
-                                editMode = .inactive
-                            }
-                            .disabled(selectedItemIDs.isEmpty)
-                            Button("מחיקה", systemImage: "trash", role: .destructive) {
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { store.remove(selectedItemIDs, undoManager: undoManager) }
-                                selectedItemIDs.removeAll()
-                                editMode = .inactive
-                            }
-                            .disabled(selectedItemIDs.isEmpty)
-                        }
-                    }
+        if editMode.isEditing {
+            ToolbarItem(placement: .bottomBar) {
+                Text("\(selectedItemIDs.count) נבחרו")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button(selectionFullyUrgent ? "הסר דגל" : "דגל",
+                       systemImage: selectionFullyUrgent ? "flag.slash" : "flag.fill") {
+                    store.setUrgent(!selectionFullyUrgent, for: selectedItemIDs)
+                    selectedItemIDs.removeAll()
+                    editMode = .inactive
+                }
+                .disabled(selectedItemIDs.isEmpty)
+                Button("מחיקה", systemImage: "trash", role: .destructive) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { store.remove(selectedItemIDs, undoManager: undoManager) }
+                    selectedItemIDs.removeAll()
+                    editMode = .inactive
+                }
+                .disabled(selectedItemIDs.isEmpty)
+            }
+        }
     }
 
     private func startAdding(scroll: ScrollViewProxy, section: String? = nil) {
@@ -868,6 +817,9 @@ if reordering {
             Button("רשימה חדשה לחנות", systemImage: "plus") {
                 listName = ""; showingNewList = true
             }
+            Divider()
+            Button("היסטוריית קניות", systemImage: "clock") { closeEditor(); showingHistory = true }
+            Button("הגדרות", systemImage: "gearshape") { closeEditor(); showingSettings = true }
         } label: {
             Image(systemName: "chevron.backward")
                 .font(.title3)
@@ -878,20 +830,29 @@ if reordering {
     private var optionsMenu: some View {
         Menu {
             Section {
-                Button("בחירת פריטים", systemImage: "checkmark.circle") {
-                    closeEditor(); presentation.reset(); reordering = false; editMode = .active
+                Button("הצגת פרטי הרשימה", systemImage: "info.circle") {
+                    closeEditor()
+                    showingListDetails = true
                 }
-                Menu("ארגון הרשימה", systemImage: "line.3.horizontal.decrease") {
-                    Button("טיוטת קניות", systemImage: "square.and.pencil") { closeEditor(); showingPreparation = true }
-                    Button("הצגת פרטי הרשימה", systemImage: "info.circle") { closeEditor(); showingListDetails = true }
-                    Button("מקטע חדש", systemImage: "plus.rectangle.on.rectangle") { sectionName = ""; showingNewSection = true }
-                    Button("עריכת מקטעים", systemImage: "pencil") { closeEditor(); showingSectionManagement = true }
-                    Button("סידור מוצרים", systemImage: "arrow.up.arrow.down") {
-                        closeEditor(); presentation.reset(); addingToSection = nil
-                        selectedItemIDs.removeAll(); reordering = true; editMode = .active
+                if !store.items.isEmpty && !editMode.isEditing {
+                    Button("בחירת פריטים", systemImage: "checkmark.circle") {
+                        closeEditor()
+                        presentation.reset()
+                        editMode = .active
                     }
                 }
-                Button("היסטוריית קניות", systemImage: "clock") { showingHistory = true }
+                Button("מקטע חדש", systemImage: "plus.rectangle.on.rectangle") {
+                    closeEditor()
+                    sectionName = ""
+                    showingNewSection = true
+                }
+            }
+            if !store.purchases.isEmpty {
+                Button(showRecentPurchases ? "הסתרת פריטים שנקנו" : "הצגת פריטים שנקנו",
+                       systemImage: showRecentPurchases ? "eye.slash" : "eye") {
+                    presentation.reset()
+                    showRecentPurchases.toggle()
+                }
             }
             Section {
                 if undoManager?.canUndo == true {
@@ -904,7 +865,6 @@ if reordering {
                         .disabled(isAdding || editingNameID != nil)
                         .keyboardShortcut("z", modifiers: [.command, .shift])
                 }
-                Button("הגדרות", systemImage: "gearshape") { closeEditor(); showingSettings = true }
             }
         } label: {
             Image(systemName: "ellipsis").font(.title3)
@@ -1259,10 +1219,6 @@ if reordering {
             .accessibilityAction(named: "העברה למטה") { moveItem(item, down: true) }
             .selectionDisabled(!editMode.isEditing || completed)
             .tag(item.id)
-            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { _, frame in
-                itemFrames.frames[item.id] = frame
-            }
-            .onDisappear { itemFrames.frames[item.id] = nil }
         }
     }
 
@@ -1298,7 +1254,7 @@ if reordering {
     }
 
     private func nativeDrag(_ entry: ShoppingDragEntry, section: String?) -> some View {
-        NativeShoppingDrag(entry: entry, listID: store.selectedListID,
+        NativeShoppingDrag(entry: entry, listID: store.selectedListID, registry: itemFrames,
                            enabled: !editMode.isEditing && editingNameID == nil && !isAdding,
                            tint: UIColor(listTint), previewContent: dragPreviewContent(for: entry)) { entries, after in
             presentation.reset() // An explicit drop is a stable presentation transition.
@@ -1432,8 +1388,6 @@ if reordering {
         placeFilter = "הכול"
         addingToSection = nil
         selectedItemIDs.removeAll()
-        itemFrames.frames.removeAll()
-        reordering = false
         editMode = .inactive
     }
 
@@ -1556,17 +1510,6 @@ struct ItemInlineDetails: View {
 
 
 }
-
-
-// Selection hit testing consumes these frames inside a gesture callback, not
-// while rendering. Publishing every geometry change back into SwiftUI creates
-// a layout/update feedback loop during native List and keyboard animations.
-private final class ShoppingItemFrameRegistry {
-    var frames: [UUID: CGRect] = [:]
-}
-
-
-
 
 
 private struct ShoppingCheckHitTarget: Shape {
