@@ -2,6 +2,25 @@ import XCTest
 import UIKit
 
 final class ProbablyGroceriesUITests: XCTestCase {
+    // The transparent principal item can remain in the accessibility tree.
+    // Inspect the rendered title slot between the two glass button groups
+    // on the dark, Hebrew iPhone 15 reference fixture instead.
+    private func hasCompactTitle(_ app: XCUIApplication) throws -> Bool {
+        let image = app.screenshot().image
+        let scale = image.size.width / 393
+        let rect = CGRect(x: 199, y: 69, width: 119, height: 24)
+            .applying(CGAffineTransform(scaleX: scale * image.scale, y: scale * image.scale))
+        let crop = try XCTUnwrap(image.cgImage?.cropping(to: rect))
+        var pixels = [UInt8](repeating: 0, count: 119 * 24)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 119, height: 24,
+                bitsPerComponent: 8, bytesPerRow: 119, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: 119, height: 24))
+        }
+        return pixels.filter { $0 > 180 }.count > 20
+    }
+
     private func verifyLivingListGestures() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing", "-AppleLanguages", "(he)", "-AppleLocale", "he_IL"]
@@ -24,15 +43,16 @@ final class ProbablyGroceriesUITests: XCTestCase {
         defer { app.terminate() }
         let proposal = app.buttons["proposal-edit"]
         XCTAssertTrue(proposal.waitForExistence(timeout: 10))
-        let compact = app.staticTexts["shopping-compact-title"]
-        XCTAssertFalse(compact.exists)
+        XCTAssertFalse(try hasCompactTitle(app))
         let start = proposal.frame.minY
         app.swipeUp()
-        XCTAssertTrue(compact.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.5)
+        capture(app, "01-list-compact")
+        XCTAssertTrue(try hasCompactTitle(app))
         app.swipeDown()
         app.swipeDown()
         XCTAssertTrue(proposal.waitForExistence(timeout: 5))
-        XCTAssertTrue(compact.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(try hasCompactTitle(app))
         for _ in 0..<4 {
             XCTAssertEqual(proposal.frame.minY, start, accuracy: 2)
             Thread.sleep(forTimeInterval: 0.12)
