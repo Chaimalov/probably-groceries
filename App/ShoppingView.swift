@@ -133,10 +133,31 @@ struct ShoppingView: View {
         .tint(listTint)
     }
 
+    @ScaledMetric(relativeTo: .largeTitle) private var titleHeight: CGFloat = 52
+    @State private var compactTitleVisible = false
+
+    // Keep the navigation bar a constant height. The large title travels
+    // with the list and the compact title only changes opacity.
+    private var listHeading: some View {
+        Text(store.currentList.name)
+            .font(.largeTitle.bold())
+            .foregroundStyle(listTint)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: titleHeight, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHidden(compactTitleVisible)
+            .accessibilityIdentifier("shopping-heading")
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .selectionDisabled(true)
+    }
+
     private var shoppingContent: some View {
         NavigationStack {
             ScrollViewReader { scroll in
                 List(selection: reordering ? nil : $selectedItemIDs) {
+                    listHeading
                     if displayItems.isEmpty && store.livingRows.isEmpty && !isAdding && !reordering && searchText.isEmpty && allSectionNames.count <= 1 {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("הרשימה פנויה")
@@ -283,6 +304,13 @@ struct ShoppingView: View {
                     }
                 }
                 .listStyle(.plain)
+                .onScrollGeometryChange(for: ShoppingTitlePosition.self) { geometry in
+                    ShoppingTitlePosition(distance: geometry.contentOffset.y + geometry.contentInsets.top,
+                                          titleHeight: titleHeight)
+                } action: { _, position in
+                    let visible = position.compactTitleVisible(previous: compactTitleVisible)
+                    if compactTitleVisible != visible { compactTitleVisible = visible }
+                }
                 .scrollContentBackground(.hidden)
                 .background { Theme.canvas.ignoresSafeArea() }
                 .listRowSeparator(.hidden, edges: .all)
@@ -412,11 +440,19 @@ struct ShoppingView: View {
                 }
 
             }
-            .navigationTitle(store.currentList.name)
             .fontDesign(.rounded)
-            .navigationBarTitleDisplayMode(.large)
-            .background(ShoppingNavigationTitleTint(color: UIColor(listTint)))
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(store.currentList.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .opacity(compactTitleVisible ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: compactTitleVisible)
+                        .accessibilityHidden(!compactTitleVisible)
+                        .allowsHitTesting(false)
+                }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarLeading) { listPicker }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("שיתוף הרשימה", systemImage: "person.2") { openSharing() }
@@ -842,7 +878,6 @@ if reordering {
     private var optionsMenu: some View {
         Menu {
             Section {
-
                 Button("בחירת פריטים", systemImage: "checkmark.circle") {
                     closeEditor(); presentation.reset(); reordering = false; editMode = .active
                 }
@@ -928,10 +963,13 @@ if reordering {
         }
     }
 
+    private var proposalGold: Color {
+        scheme == .dark ? Color(red: 0.91, green: 0.77, blue: 0.46)
+                                   : Color(red: 0.47, green: 0.34, blue: 0.09)
+    }
+
     private func proposalRow(_ row: LivingProposal) -> some View {
         let name = row.suggestion.product.name
-        let gold = scheme == .dark ? Color(red: 0.91, green: 0.77, blue: 0.46)
-                                   : Color(red: 0.47, green: 0.34, blue: 0.09)
         return HStack(spacing: 16) {
             Button {
                 closeEditor()
@@ -944,7 +982,7 @@ if reordering {
                     .frame(width: 22, height: 22).frame(width: 24, height: 44)
                     .contentShape(ShoppingCheckHitTarget())
             }
-            .accessibilityLabel(Text("המלצה, סימון כנקנה") + Text(" " + name))
+            .accessibilityLabel(Text("המלצה, סימון כנקנה \(name)"))
             Button {
                 closeEditor()
                 if let item = store.promote(row) {
@@ -961,17 +999,21 @@ if reordering {
                 }
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
+            .accessibilityIdentifier("proposal-edit")
             .accessibilityValue("המלצה")
             .accessibilityHint("הוספה ועריכה")
         }
-        .buttonStyle(.plain).font(.body).foregroundStyle(gold)
+        .buttonStyle(.plain).font(.body).foregroundStyle(proposalGold)
         .contextMenu {
             Button("הוספה לרשימה", systemImage: "plus") { _ = store.promote(row) }
             Text(LocalizedStringKey(row.suggestion.reason?.displayText ?? "נקנה בעבר ברשימה הזו"))
         }
-        .swipeActions {
-            Button(role: .destructive) { store.dismissProposal(row) }
-                label: { Label("הסרת המלצה", systemImage: "trash") }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button("הסרת המלצה", systemImage: "trash", role: .destructive) {
+                store.dismissProposal(row)
+            }
+            .labelStyle(.iconOnly)
+            .tint(.red)
         }
     }
 
@@ -981,7 +1023,9 @@ if reordering {
     }
 
     private func sectionHeader(_ section: String) -> some View {
-        Button {
+        let itemCount = store.data.items.filter { $0.listID == store.selectedListID && store.section(for: $0) == section }.count
+        let proposalCount = proposals(section).count
+        return Button {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0)) {
                 if !collapsedSections.insert(section).inserted { collapsedSections.remove(section) }
             }
@@ -991,10 +1035,14 @@ if reordering {
                     .font(.title2.bold())
                     .foregroundStyle(.primary)
                 if collapsedSections.contains(section) {
-                    Text("\(store.items.filter { store.section(for: $0) == section }.count)")
+                    Text("\(itemCount)")
                         .font(.subheadline.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                    if proposalCount > 0 {
+                        Circle().stroke(style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                            .frame(width: 12, height: 12).foregroundStyle(proposalGold)
+                    }
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.down")
@@ -1007,7 +1055,8 @@ if reordering {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(section), \(store.items.filter { store.section(for: $0) == section }.count) מוצרים")
+        .accessibilityLabel("\(section), \(itemCount) מוצרים")
+        .accessibilityValue(proposalCount > 0 ? Text("\(proposalCount) המלצות") : Text(""))
         .accessibilityHint(collapsedSections.contains(section) ? "הרחבת מקטע" : "צמצום מקטע")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if section != "אחר" {
@@ -1191,7 +1240,7 @@ if reordering {
                 .tint(Color(red: 0.62, green: 0.34, blue: 0.02))
                 Button("צריך בירור", systemImage: "bubble.left.and.bubble.right") {
                     closeEditor(); clarificationItem = item
-                }.tint(.teal).disabled(completed)
+                }.labelStyle(.iconOnly).tint(.teal).disabled(completed)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 Button("הסר", systemImage: "trash", role: .destructive) { store.remove(item, undoManager: undoManager) }

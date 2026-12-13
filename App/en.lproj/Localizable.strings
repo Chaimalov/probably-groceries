@@ -307,7 +307,8 @@
 "רשימה" = "List";
 "טיוטת קניות" = "Shopping draft";
 "המלצה" = "Suggestion";
-"המלצה, סימון כנקנה" = "Suggestion, mark purchased";
+"המלצה, סימון כנקנה %@" = "Suggestion, mark %@ purchased";
+"%lld המלצות" = "%lld suggestions";
 "הוספה ועריכה" = "Add and edit";
 "הסרת המלצה" = "Dismiss suggestion";
 "נקנה בעבר ברשימה הזו" = "Previously purchased on this list";

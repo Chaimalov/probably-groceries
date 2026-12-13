@@ -25,3 +25,23 @@ struct ShoppingPresentation {
 
     mutating func reset() { order = []; completed = [:] }
 }
+
+// Only publish threshold crossings. Elastic overscroll and small changes to
+// the top inset must never switch the title back and forth.
+enum ShoppingTitlePosition: Equatable {
+    case expanded, transition, compact
+
+    init(distance: CGFloat, titleHeight: CGFloat) {
+        if distance >= titleHeight { self = .compact }
+        else if distance <= titleHeight * 0.70 { self = .expanded }
+        else { self = .transition }
+    }
+
+    func compactTitleVisible(previous: Bool) -> Bool {
+        switch self {
+        case .expanded: return false
+        case .transition: return previous
+        case .compact: return true
+        }
+    }
+}
