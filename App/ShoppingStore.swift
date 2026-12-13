@@ -16,8 +16,10 @@ final class ShoppingStore: ObservableObject {
     }
     @Published var widgetNavigation: WidgetNavigation?
 
+    private(set) var groceryRevision: UInt64 = 0
     @Published private(set) var data: ShoppingData {
         didSet {
+            groceryRevision &+= 1
             proposalCache = nil
             orderedCache.removeAll(keepingCapacity: true)
             purchaseCache = nil
@@ -36,6 +38,7 @@ final class ShoppingStore: ObservableObject {
 
     private let fileURL: URL
     private let journalURL: URL
+    private var observationSource: HouseholdObservation.Source = .app
     private var lastJournaledData: ShoppingData
     var syncJournal: SyncJournal
     lazy var cloudSync = PersonalCloudSync(store: self)
@@ -321,7 +324,7 @@ final class ShoppingStore: ObservableObject {
         let scope = productScope(in: listID)
         guard data.insertItem(name: parsed.name, quantity: amount, category: nil, department: nil, urgent: false,
                          listID: listID, productScope: scope, voice: true, unit: measuredIn) != nil else { throw CaptureError.invalidInput }
-        recordLocalChanges(at: now)
+        recordLocalChanges(at: now, source: .siri)
         let revisions = syncJournal.revisions.values.filter { previousJournal.revisions[$0.key] != $0 }
         data.voiceReceipts.removeAll { $0.date < now.addingTimeInterval(-86400) }
         data.voiceReceipts.append(GroceryCapture.Receipt(key: key, date: now, fingerprint: fingerprint, revisions: Array(revisions)))
@@ -418,13 +421,14 @@ final class ShoppingStore: ObservableObject {
     func dismissProposal(_ row: LivingProposal) {
         guard canGenerateRecommendations(for: selectedListID),
               livingRows.contains(where: { $0.id == row.id }) else { return }
-        recordRemoval(row.item)
+        recordRemoval(row.item, origin: .proposal)
         persist()
     }
 
-    private func recordRemoval(_ item: ShoppingItem) {
+    private func recordRemoval(_ item: ShoppingItem, origin: Deferral.Origin = .manual) {
         data.deferrals.removeAll { $0.productID == item.productID && $0.listID == item.listID }
         var removal = Deferral(productID: item.productID, until: .now.addingTimeInterval(3 * 86400), listID: item.listID)
+        removal.origin = origin
         removal.recordedAt = .now
         data.deferrals.append(removal)
     }
@@ -930,6 +934,7 @@ final class ShoppingStore: ObservableObject {
         data.deferrals.removeAll { $0.productID == suggestion.id && $0.listID == selectedListID }
         let now = Date.now
         var deferral = Deferral(productID: suggestion.id, until: now.addingTimeInterval(3 * 86400), listID: selectedListID)
+        deferral.origin = .proposal
         deferral.recordedAt = now
         data.deferrals.append(deferral)
         persist()
@@ -981,7 +986,8 @@ final class ShoppingStore: ObservableObject {
         GroceryDecisionService.shared.schedule(store: self)
     }
 
-    private func recordLocalChanges(at date: Date = .now) {
+    private func recordLocalChanges(at date: Date = .now, source: HouseholdObservation.Source? = nil) {
+        data.observe(from: lastJournaledData, at: date, source: source ?? observationSource)
         syncJournal.recordChanges(from: lastJournaledData, to: data, at: date)
         if var bindings = syncJournal.sharedLists {
             for index in bindings.indices { bindings[index].includeRecords(in: data) }
@@ -1165,12 +1171,14 @@ final class ShoppingStore: ObservableObject {
 
     func applyWatchCommands(_ commands: [WatchPurchaseCommand]) {
         guard !loadFailed else { return }
+        observationSource = .watch
+        defer { observationSource = .app }
         for command in commands where !data.watchReceipts.contains(command.id) {
             // The receipt and domain mutation are saved in the same shopping.json write.
             data.watchReceipts.append(command.id)
             guard canGenerateRecommendations(for: command.listID) else { persist(); continue }
             if let item = data.offlineProposal(for: command) {
-                if command.dismissed == true { recordRemoval(item); persist(); continue }
+                if command.dismissed == true { recordRemoval(item, origin: .watchProposal); persist(); continue }
                 if command.purchased { data.items.append(item) }
             }
             if command.dismissed == true { persist(); continue }
@@ -1205,6 +1213,7 @@ final class ShoppingStore: ObservableObject {
             changed = syncJournal.merge(revision, into: &data) || changed
         }
         guard changed else { return }
+        data.observe(from: before, at: .now, source: .sync)
         lastJournaledData = data
         if !data.lists.contains(where: { $0.id == selectedListID }) {
             selectedListID = data.lists.first?.id ?? ShoppingList.defaultID
@@ -1242,6 +1251,8 @@ extension ShoppingStore {
         guard canGenerateRecommendations(for: batch.listID) else { return false }
         data.decisionBatches.removeAll { $0.listID == batch.listID }
         data.decisionBatches.append(batch)
+        observationSource = .system
+        defer { observationSource = .app }
         persist()
         return storageError == nil
     }

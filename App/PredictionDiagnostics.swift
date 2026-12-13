@@ -34,6 +34,12 @@ struct PredictionDiagnostics: Encodable {
         let elapsedSeconds: TimeInterval
         let result: Result
         let returnedCount: Int?
+        var reportedTokens: Int? = nil
+        var meteredResponses: Int = 0
+        var eligibleCount: Int? = nil
+        var strategy: Int? = nil
+        var changedIDs: Int? = nil
+        var localEvidence: HouseholdEvidence.Audit? = nil
     }
 
     struct DraftSummary: Encodable {
@@ -57,6 +63,7 @@ struct PredictionDiagnostics: Encodable {
     let buildNumber: String
     let selectedListID: UUID
     let storageError: String?
+    let householdOutcomes: HouseholdObservation.Outcomes
     let shoppingData: ShoppingData
     let evaluations: [ListEvaluation]
     let cachedDrafts: [DraftSummary]
@@ -65,6 +72,7 @@ struct PredictionDiagnostics: Encodable {
          now: Date = .now, appVersion: String = "", buildNumber: String = "",
          storageError: String? = nil, outcomes: [UUID: String] = [:],
          cacheValidity: [UUID: Bool] = [:], attempts: [UUID: Attempt] = [:]) {
+        householdOutcomes = HouseholdObservation.outcomes(data.observations.filter { $0.list == selectedListID }, asOf: now)
         generatedAt = now
         timeZoneIdentifier = TimeZone.current.identifier
         self.appVersion = appVersion

@@ -5,7 +5,7 @@
 - **iPhone app:** SwiftUI views and actions.
 - **Shared core:** domain models, repository protocol, prediction engine, event corrections, widget snapshot builder.
 - **Widget extension:** reads a small shared snapshot and invokes App Intents to write actions through shared storage.
-- **Jev adapter:** optional HTTP client behind a protocol; deterministic prediction remains the offline path.
+- **Decision providers** use bounded choices. Offline projection reuses authorized cached batches. [Household evidence](HOUSEHOLD-REPORT.md) is local shadow only.
 
 Target iOS 27. Keep a local store as the responsive source for app actions and use an App Group shared container for widget access. Choose SwiftData versus a small SQLite/store implementation after testing extension reads and App Intent writes on a device. Avoid assuming the widget can directly share an app process or live bindings. Use CloudKit for personal device sync and household sharing; the exact split between private-database sync and shared records must preserve one list across the user's and wife's separate Apple Accounts.
 
@@ -18,7 +18,7 @@ Target iOS 27. Keep a local store as the responsive source for app actions and u
 | ListEntry | ID, store ID, product ID, quantity, urgent, createdAt, status | Active user-owned shopping intent |
 | PurchaseEvent | ID, store ID, product ID, quantity, purchasedAt, source entry ID | Immutable-ish learning signal; corrections remain possible |
 | SuggestionFeedback | ID, product ID, action, timestamp, snoozeUntil | Accept/defer/dismiss outcome |
-| PredictionSnapshot | product ID, score, tier, quantity, generatedAt, source | Derived cache for app and widget; never source of truth |
+| GroceryDecisionBatch | list ID, revision, recommendations, quantities, generatedAt | Shared bounded selections with live suppression |
 
 Use stable identifiers and explicit timestamps. For a mistaken check-off, reverse or delete the corresponding event and restore the list entry; rederive predictions. Avoid merging separate purchases on the same day without an explicit rule. Make actions idempotent by event ID so widget and app interactions cannot double record.
 
@@ -33,9 +33,10 @@ flowchart TD
   A[SwiftUI actions] --> B[Local repository]
   W[Widget App Intents] --> B
   B --> C[Purchase and feedback events]
-  C --> P[Local predictor]
-  P --> S[Prediction snapshot]
-  J[Jev adapter] --> S
+  C --> P[Scoped context]
+  P --> J[Decision provider]
+  J --> S[Validated batch]
+  P --> M[Local evidence audit]
   S --> A
   S --> W
 ```
