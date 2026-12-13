@@ -2,8 +2,51 @@ import XCTest
 import UIKit
 
 final class ProbablyGroceriesUITests: XCTestCase {
-    func testRemindersFidelityAndStableCheckoff() {
+    private func verifyLivingListGestures() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing", "-AppleLanguages", "(he)", "-AppleLocale", "he_IL"]
+        app.launchEnvironment["UITEST_APPEARANCE"] = "dark"
+        let list = UUID().uuidString, product = UUID().uuidString
+        let now = Date().timeIntervalSinceReferenceDate
+        let sections = ["מקרר"] + (1...20).map { "מדף \($0)" }
+        let fixture: [String: Any] = [
+            "lists": [["id": list, "name": "מכולת", "sections": sections, "decisionRecommendations": true] as [String: Any]],
+            "products": [["id": product, "name": "חלב", "usualQuantity": 1] as [String: Any]],
+            "purchases": [["id": UUID().uuidString, "sourceItemID": UUID().uuidString,
+                           "productID": product, "listID": list, "quantity": 1,
+                           "sectionName": "מקרר", "purchasedAt": now - 86400] as [String: Any]],
+            "decisionBatches": [["listID": list, "revision": "test", "historyRevision": "test",
+                                 "generatedAt": now - 60, "provider": "jev", "sponsor": "", "sponsorID": "test",
+                                 "recommendations": [product]] as [String: Any]]
+        ]
+        app.launchEnvironment["UITEST_FIXTURE_JSON"] = String(data: try JSONSerialization.data(withJSONObject: fixture), encoding: .utf8)
+        app.launch()
+        defer { app.terminate() }
+        let heading = app.staticTexts["shopping-heading"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        let start = heading.frame.minY
+        app.swipeUp()
+        app.swipeDown()
+        app.swipeDown()
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        for _ in 0..<4 {
+            XCTAssertEqual(heading.frame.minY, start, accuracy: 2)
+            Thread.sleep(forTimeInterval: 0.12)
+        }
+        let proposal = app.buttons["proposal-edit"]
+        XCTAssertTrue(proposal.waitForExistence(timeout: 5))
+        let point = proposal.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
+        point.press(forDuration: 0.05, thenDragTo: point.withOffset(CGVector(dx: 104, dy: 0)))
+        let remove = app.buttons["הסרת המלצה"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 4))
+        capture(app, "01-list-proposal-swipe")
+        remove.tap()
+        XCTAssertTrue(proposal.waitForNonExistence(timeout: 5))
+    }
+
+    func testRemindersFidelityAndStableCheckoff() throws {
         continueAfterFailure = false
+        try verifyLivingListGestures()
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing", "-AppleLanguages", "(he)", "-AppleLocale", "he_IL"]
         app.launchEnvironment["UITEST_APPEARANCE"] = "dark"
@@ -38,8 +81,11 @@ final class ProbablyGroceriesUITests: XCTestCase {
         let introduction = app.buttons.matching(NSPredicate(format: "label IN %@", ["Continue", "המשך", "להמשיך"])).firstMatch
         if introduction.waitForExistence(timeout: 2) { introduction.tap() }
         search.tap()
+        // Each character triggers a filtered List diff. Wait for the native
+        // field to publish the full value before checking the result rows.
         search.typeText("ירקות")
-        XCTAssertEqual(search.value as? String, "ירקות")
+        let queryEntered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "ירקות"), object: search)
+        XCTAssertEqual(XCTWaiter.wait(for: [queryEntered], timeout: 10), .completed)
         XCTAssertTrue(app.buttons["ירקות"].waitForExistence(timeout: 5))
         let filtered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["קפואים"])
         XCTAssertEqual(XCTWaiter.wait(for: [filtered], timeout: 5), .completed)

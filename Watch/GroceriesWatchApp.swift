@@ -174,6 +174,8 @@ private struct WatchShoppingView: View {
                 Button(role: .destructive) {
                     _ = store.setPurchased(false, row: row, listID: list.id, dismiss: true)
                 } label: { Label("הסרת המלצה", systemImage: "trash") }
+                .labelStyle(.iconOnly)
+                .tint(.red)
             }
         }
     }
