@@ -36,6 +36,7 @@ final class ShoppingStore: ObservableObject {
 
     private let fileURL: URL
     private let journalURL: URL
+    private var observationSource: HouseholdObservation.Source = .app
     private var lastJournaledData: ShoppingData
     var syncJournal: SyncJournal
     lazy var cloudSync = PersonalCloudSync(store: self)
@@ -321,7 +322,7 @@ final class ShoppingStore: ObservableObject {
         let scope = productScope(in: listID)
         guard data.insertItem(name: parsed.name, quantity: amount, category: nil, department: nil, urgent: false,
                          listID: listID, productScope: scope, voice: true, unit: measuredIn) != nil else { throw CaptureError.invalidInput }
-        recordLocalChanges(at: now)
+        recordLocalChanges(at: now, source: .siri)
         let revisions = syncJournal.revisions.values.filter { previousJournal.revisions[$0.key] != $0 }
         data.voiceReceipts.removeAll { $0.date < now.addingTimeInterval(-86400) }
         data.voiceReceipts.append(GroceryCapture.Receipt(key: key, date: now, fingerprint: fingerprint, revisions: Array(revisions)))
@@ -983,7 +984,8 @@ final class ShoppingStore: ObservableObject {
         GroceryDecisionService.shared.schedule(store: self)
     }
 
-    private func recordLocalChanges(at date: Date = .now) {
+    private func recordLocalChanges(at date: Date = .now, source: HouseholdObservation.Source? = nil) {
+        data.observe(from: lastJournaledData, at: date, source: source ?? observationSource)
         syncJournal.recordChanges(from: lastJournaledData, to: data, at: date)
         if var bindings = syncJournal.sharedLists {
             for index in bindings.indices { bindings[index].includeRecords(in: data) }
@@ -1167,6 +1169,8 @@ final class ShoppingStore: ObservableObject {
 
     func applyWatchCommands(_ commands: [WatchPurchaseCommand]) {
         guard !loadFailed else { return }
+        observationSource = .watch
+        defer { observationSource = .app }
         for command in commands where !data.watchReceipts.contains(command.id) {
             // The receipt and domain mutation are saved in the same shopping.json write.
             data.watchReceipts.append(command.id)
@@ -1207,6 +1211,7 @@ final class ShoppingStore: ObservableObject {
             changed = syncJournal.merge(revision, into: &data) || changed
         }
         guard changed else { return }
+        data.observe(from: before, at: .now, source: .sync)
         lastJournaledData = data
         if !data.lists.contains(where: { $0.id == selectedListID }) {
             selectedListID = data.lists.first?.id ?? ShoppingList.defaultID
@@ -1244,6 +1249,8 @@ extension ShoppingStore {
         guard canGenerateRecommendations(for: batch.listID) else { return false }
         data.decisionBatches.removeAll { $0.listID == batch.listID }
         data.decisionBatches.append(batch)
+        observationSource = .system
+        defer { observationSource = .app }
         persist()
         return storageError == nil
     }

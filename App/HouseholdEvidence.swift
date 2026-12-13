@@ -21,6 +21,7 @@ struct HouseholdEvidence: Codable {
     """
 
     struct Profile: Codable {
+        var feedback: HouseholdObservation.Outcomes? = nil
         var events: Int
         var trips: Int
         var firstDay: Int
@@ -55,7 +56,7 @@ struct HouseholdEvidence: Codable {
 
     init(purchases: [Purchase], representatives: [UUID:UUID], labels: [UUID:String],
          products: [UUID:Product], active: Set<UUID>, dismissals: [UUID:Date],
-         now: Date, zone: TimeZone) {
+         observations: [HouseholdObservation], now: Date, zone: TimeZone) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         var hebrew = Calendar(identifier: .hebrew)
@@ -132,6 +133,13 @@ struct HouseholdEvidence: Codable {
                 associations: pairs.isEmpty ? nil : pairs,
                 tripsAfterDismissal: dismissals[id].map { date in rows.filter { $0.date > date }.count },
                 dismissedDaysAgo: dismissals[id].map { today-day($0) })
+        }
+        let feedback = Dictionary(grouping: observations) { representatives[$0.product] ?? $0.product }
+        for (id,events) in feedback {
+            guard let label = labels[id] else { continue }
+            var summary = HouseholdObservation.outcomes(events, asOf: now)
+            summary.leadHours = []
+            profiles[label]?.feedback = summary
         }
         byLabel = profiles
     }

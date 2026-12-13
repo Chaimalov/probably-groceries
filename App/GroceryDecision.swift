@@ -165,7 +165,9 @@ struct GroceryDecisionContext {
             activeWithoutHistory: namesWithoutHistory(active), deferredWithoutHistory: namesWithoutHistory(deferred))
         if evidence {
             state.memory = HouseholdEvidence(purchases: Array(retained), representatives: representatives,
-                labels: labels, products: products, active: active, dismissals: dismissals, now: now, zone: zone)
+                labels: labels, products: products, active: active, dismissals: dismissals,
+                observations: data.observations.filter { $0.list == listID && $0.available >= cutoff },
+                now: now, zone: zone)
             for index in state.products.indices {
                 state.products[index].events = Array(productRows[index].events.prefix(2))
             }

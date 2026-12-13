@@ -154,8 +154,11 @@ targets:
       - App/LivingList.swift
       - App/GroceryDecision.swift
       - App/HouseholdEvidence.swift
+      - App/HouseholdObservation.swift
       - App/GroceryDecisionClient.swift
       - Tests/GroceryDecisionTests.swift
+      - Tests/HouseholdReplay.swift
+      - Tests/HouseholdTests.swift
       - Tests/PredictionDiagnosticsTests.swift
       - App/PredictionDiagnostics.swift
       - Tests/SyncJournalTests.swift

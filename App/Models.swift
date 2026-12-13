@@ -164,11 +164,12 @@ struct ShoppingData: Codable {
     var confirmedDrafts: [UUID] = []
 
     var voiceReceipts: [GroceryCapture.Receipt] = []
+    var observations: [HouseholdObservation] = []
     var watchReceipts: [UUID] = []
     var decisionBatches: [GroceryDecisionBatch] = []
     var aisleMemory: [GroceryAisleMemory.Entry] = []
 
-    enum CodingKeys: String, CodingKey { case lists, products, items, purchases, deferrals, confirmedDrafts, watchReceipts, decisionBatches, voiceReceipts, aisleMemory }
+    enum CodingKeys: String, CodingKey { case observations, lists, products, items, purchases, deferrals, confirmedDrafts, watchReceipts, decisionBatches, voiceReceipts, aisleMemory }
     init(lists: [ShoppingList] = [ShoppingList(id: ShoppingList.defaultID, name: "קניות")],
          products: [Product] = [], items: [ShoppingItem] = [],
          purchases: [Purchase] = [], deferrals: [Deferral] = []) {
@@ -185,6 +186,7 @@ struct ShoppingData: Codable {
         deferrals = try c.decodeIfPresent([Deferral].self, forKey: .deferrals) ?? []
         confirmedDrafts = try c.decodeIfPresent([UUID].self, forKey: .confirmedDrafts) ?? []
         voiceReceipts = try c.decodeIfPresent([GroceryCapture.Receipt].self, forKey: .voiceReceipts) ?? []
+        observations = (try? c.decode([HouseholdObservation].self, forKey: .observations)) ?? []
         watchReceipts = try c.decodeIfPresent([UUID].self, forKey: .watchReceipts) ?? []
         decisionBatches = try c.decodeIfPresent([GroceryDecisionBatch].self, forKey: .decisionBatches) ?? []
         aisleMemory = try c.decodeIfPresent([GroceryAisleMemory.Entry].self, forKey: .aisleMemory) ?? []
