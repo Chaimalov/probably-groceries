@@ -153,6 +153,7 @@ targets:
       - App/ShoppingSession.swift
       - App/LivingList.swift
       - App/GroceryDecision.swift
+      - App/HouseholdEvidence.swift
       - App/GroceryDecisionClient.swift
       - Tests/GroceryDecisionTests.swift
       - Tests/PredictionDiagnosticsTests.swift

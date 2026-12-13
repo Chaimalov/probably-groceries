@@ -61,6 +61,7 @@ struct GroceryDecisionContext {
         var lastDeferredDay: Int? = nil
     }
     struct State: Codable {
+        var memory: HouseholdEvidence? = nil
         var today: Int
         var products: [ProductEvidence]
         var active: [String]
@@ -72,13 +73,13 @@ struct GroceryDecisionContext {
     static let maxRecommendations = 5
     static let lifetime: TimeInterval = 6 * 3600
 
-    let state: State
+    private(set) var state: State
     let productIDs: [UUID]
     let eligible: [String]
     private let quantities: [UUID: Int]
     private let quantityOptions: [UUID: [Int]]
 
-    init(data: ShoppingData, listID: UUID, now: Date) {
+    init(data: ShoppingData, listID: UUID, now: Date, evidence: Bool = false, zone: TimeZone = .current) {
         // Date and event bounds limit payload size. Every identity with an
         // event in the retained window is eligible, even after one purchase.
         let cutoff = now.addingTimeInterval(-180 * 86400)
@@ -86,14 +87,16 @@ struct GroceryDecisionContext {
             $0.listID == listID && $0.purchasedAt >= cutoff && $0.purchasedAt <= now && (1...9999).contains($0.quantity)
         }.sorted {
             $0.purchasedAt == $1.purchasedAt ? $0.id.uuidString < $1.id.uuidString : $0.purchasedAt > $1.purchasedAt
-        }.prefix(500)
+        }
+        var seen = Set<UUID>()
+        let retained = purchases.filter { seen.insert($0.id).inserted }.prefix(evidence ? purchases.count : 500)
         let groups = ProductLearning.groups(in: data, listID: listID)
         let products = Dictionary(data.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var representatives: [UUID: UUID] = [:]
         var history: [UUID: [Event]] = [:]
         var options: [UUID: [Int]] = [:]
         func day(_ date: Date) -> Int { Int(floor(date.timeIntervalSince1970 / 86400)) }
-        for purchase in purchases where products[purchase.productID] != nil {
+        for purchase in retained where products[purchase.productID] != nil {
             let id = representatives[purchase.productID] ?? purchase.productID
             for alias in groups[purchase.productID] ?? [purchase.productID] { representatives[alias] = id }
             if purchase.unit == products[id]?.preferredUnit {
@@ -118,14 +121,18 @@ struct GroceryDecisionContext {
             }.sorted().prefix(100))
         }
         var deferDays: [UUID: Int] = [:]
-        for deferral in data.deferrals where deferral.listID == listID {
+        var dismissals = [UUID:Date]()
+        for deferral in data.deferrals where deferral.listID == listID && deferral.origin != .manual {
             guard let recorded = deferral.recordedAt, recorded >= cutoff, recorded <= now else { continue }
             let representative = representatives[deferral.productID] ?? deferral.productID
+            if deferral.origin != nil {
+                dismissals[representative] = max(dismissals[representative] ?? .distantPast, recorded)
+            }
             deferDays[representative] = max(deferDays[representative] ?? Int.min, day(recorded))
         }
         var labels: [UUID: String] = [:]
         var quantities: [UUID: Int] = [:]
-        let evidence = ids.enumerated().compactMap { index, id -> ProductEvidence? in
+        let productRows = ids.enumerated().compactMap { index, id -> ProductEvidence? in
             guard let product = products[id], let events = history[id] else { return nil }
             let label = "p\(index)"
             labels[id] = label
@@ -142,8 +149,15 @@ struct GroceryDecisionContext {
         let deferredLabels = deferred.compactMap { labels[$0] }.sorted()
         let suppressed = active.union(deferred)
         let deferredNames = Set(deferred.compactMap { products[$0].map { GroceryCapture.normalize($0.name) } })
-        self.state = State(today: day(now), products: evidence, active: activeLabels, deferred: deferredLabels,
+        self.state = State(today: day(now), products: productRows, active: activeLabels, deferred: deferredLabels,
             activeWithoutHistory: namesWithoutHistory(active), deferredWithoutHistory: namesWithoutHistory(deferred))
+        if evidence {
+            state.memory = HouseholdEvidence(purchases: Array(retained), representatives: representatives,
+                labels: labels, products: products, active: active, dismissals: dismissals, now: now, zone: zone)
+            for index in state.products.indices {
+                state.products[index].events = Array(productRows[index].events.prefix(2))
+            }
+        }
         self.productIDs = ids
         self.eligible = ids.filter {
             guard !suppressed.contains($0), let product = products[$0] else { return false }

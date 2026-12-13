@@ -418,13 +418,14 @@ final class ShoppingStore: ObservableObject {
     func dismissProposal(_ row: LivingProposal) {
         guard canGenerateRecommendations(for: selectedListID),
               livingRows.contains(where: { $0.id == row.id }) else { return }
-        recordRemoval(row.item)
+        recordRemoval(row.item, origin: .proposal)
         persist()
     }
 
-    private func recordRemoval(_ item: ShoppingItem) {
+    private func recordRemoval(_ item: ShoppingItem, origin: Deferral.Origin = .manual) {
         data.deferrals.removeAll { $0.productID == item.productID && $0.listID == item.listID }
         var removal = Deferral(productID: item.productID, until: .now.addingTimeInterval(3 * 86400), listID: item.listID)
+        removal.origin = origin
         removal.recordedAt = .now
         data.deferrals.append(removal)
     }
@@ -930,6 +931,7 @@ final class ShoppingStore: ObservableObject {
         data.deferrals.removeAll { $0.productID == suggestion.id && $0.listID == selectedListID }
         let now = Date.now
         var deferral = Deferral(productID: suggestion.id, until: now.addingTimeInterval(3 * 86400), listID: selectedListID)
+        deferral.origin = .proposal
         deferral.recordedAt = now
         data.deferrals.append(deferral)
         persist()
@@ -1170,7 +1172,7 @@ final class ShoppingStore: ObservableObject {
             data.watchReceipts.append(command.id)
             guard canGenerateRecommendations(for: command.listID) else { persist(); continue }
             if let item = data.offlineProposal(for: command) {
-                if command.dismissed == true { recordRemoval(item); persist(); continue }
+                if command.dismissed == true { recordRemoval(item, origin: .watchProposal); persist(); continue }
                 if command.purchased { data.items.append(item) }
             }
             if command.dismissed == true { persist(); continue }
