@@ -523,7 +523,7 @@ final class ProbablyGroceriesUITests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 10))
         alert.textFields["שם החנות"].typeText(shop)
         alert.buttons["יצירה"].tap()
-        XCTAssertTrue(app.navigationBars[shop].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[shop].waitForExistence(timeout: 10))
 
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "בחירת חנות")).firstMatch.tap()
         app.buttons["הגדרות"].tap()

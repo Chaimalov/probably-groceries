@@ -131,10 +131,32 @@ struct ShoppingView: View {
         .tint(listTint)
     }
 
+    @State private var titleVisibility = ShoppingTitleVisibility()
+
+    // The heading has ordinary list geometry. Only the compact label observes
+    // visibility, so crossing the scroll edge cannot invalidate the List.
+    private var listHeading: some View {
+        Text(store.currentList.name)
+            .font(.largeTitle.bold())
+            .foregroundStyle(listTint)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("shopping-heading")
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .selectionDisabled(true)
+            .onScrollVisibilityChange(threshold: 0.2) { visible in
+                titleVisibility.expanded = visible
+            }
+    }
+
     private var shoppingContent: some View {
         NavigationStack {
             ScrollViewReader { scroll in
                 List(selection: $selectedItemIDs) {
+                    listHeading
                     if displayItems.isEmpty && store.livingRows.isEmpty && !isAdding && searchText.isEmpty && allSectionNames.count <= 1 {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("הרשימה פנויה")
@@ -404,17 +426,12 @@ struct ShoppingView: View {
 
             }
             .fontDesign(.rounded)
-            .navigationTitle(store.currentList.name)
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .largeTitle) {
-                    Text(store.currentList.name)
-                        .font(.largeTitle.bold())
-                        .foregroundStyle(listTint)
-                        .lineLimit(1)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("shopping-heading")
+                ToolbarItem(placement: .principal) {
+                    CompactShoppingTitle(name: store.currentList.name, visibility: titleVisibility)
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarLeading) { listPicker }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("שיתוף הרשימה", systemImage: "person.2") { openSharing() }
@@ -1515,5 +1532,26 @@ struct ItemInlineDetails: View {
 private struct ShoppingCheckHitTarget: Shape {
     func path(in rect: CGRect) -> Path {
         Path(rect.insetBy(dx: -10, dy: 0))
+    }
+}
+
+@Observable
+private final class ShoppingTitleVisibility {
+    var expanded = true
+}
+
+private struct CompactShoppingTitle: View {
+    let name: String
+    let visibility: ShoppingTitleVisibility
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Text(name)
+            .font(.headline)
+            .lineLimit(1)
+            .opacity(visibility.expanded ? 0 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: visibility.expanded)
+            .accessibilityHidden(visibility.expanded)
+            .allowsHitTesting(false)
     }
 }
