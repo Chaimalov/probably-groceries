@@ -39,6 +39,7 @@ struct PredictionDiagnostics: Encodable {
         var eligibleCount: Int? = nil
         var strategy: Int? = nil
         var changedIDs: Int? = nil
+        var localEvidence: HouseholdEvidence.Audit? = nil
     }
 
     struct DraftSummary: Encodable {

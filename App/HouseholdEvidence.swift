@@ -4,6 +4,13 @@ import Foundation
 /// Unknowns are omitted. No prediction or prior decision is a purchase.
 struct HouseholdEvidence: Codable {
     static let publish = false // V06. Keep control on the wire pending paired evaluation.
+    struct Audit: Encodable {
+        let version: Int
+        let eligible: Int
+        let unknownTiming: Int
+        let stateBytes: Int?
+        let trips: Int
+    }
     var version = 1
     var horizonDays = 7
     var localDay: Int

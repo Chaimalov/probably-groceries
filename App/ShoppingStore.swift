@@ -16,8 +16,10 @@ final class ShoppingStore: ObservableObject {
     }
     @Published var widgetNavigation: WidgetNavigation?
 
+    private(set) var groceryRevision: UInt64 = 0
     @Published private(set) var data: ShoppingData {
         didSet {
+            groceryRevision &+= 1
             proposalCache = nil
             orderedCache.removeAll(keepingCapacity: true)
             purchaseCache = nil

@@ -306,11 +306,16 @@ final class GroceryDecisionService: ObservableObject {
             var tokens = 0
             var metered = 0
             var changed: Int?
+            var localAudit: HouseholdEvidence.Audit?
+            var watermark: UInt64?
+            let zone = TimeZone.current
             var candidateCount = context.eligible.count
             let budget = ForecastBudget(defaults: self.defaults, scope: listID)
             @MainActor
             func reserve(_ bytes: Int) throws {
                 guard let store, self.generation == current, self.sponsors(listID),
+                      watermark == store.groceryRevision, zone == TimeZone.current,
+                      Calendar.current.isDate(now, inSameDayAs: .now),
                       self.isCurrent(store, listID: listID, revision: revision) else { throw CancellationError() }
                 try budget.reserve(first: requestCount == 0, at: .now)
                 requestCount += 1
@@ -328,7 +333,7 @@ final class GroceryDecisionService: ObservableObject {
                     result: result, returnedCount: returnedCount,
                     reportedTokens: metered == 0 ? nil : tokens, meteredResponses: metered,
                     eligibleCount: candidateCount, strategy: HouseholdEvidence.publish ? 3 : 2,
-                    changedIDs: changed)
+                    changedIDs: changed, localEvidence: localAudit)
             }
             do {
                 try await Task.sleep(for: .seconds(1))
@@ -347,30 +352,42 @@ final class GroceryDecisionService: ObservableObject {
                     tokens += count
                     metered += 1
                 })
-                let input: GroceryDecisionContext
-                if HouseholdEvidence.publish {
-                    let snapshot = store.data
-                    input = await Task.detached(priority: .utility) {
-                        GroceryDecisionContext(data: snapshot, listID: listID, now: now, evidence: true)
-                    }.value
-                } else { input = context }
+                // Pure local shadow. Only the chosen strategy goes to the provider.
+                let snapshot = store.data
+                watermark = store.groceryRevision
+                let (rich, audit) = await Task.detached(priority: .utility) {
+                    let context = GroceryDecisionContext(data: snapshot, listID: listID,
+                        now: now, evidence: true, zone: zone)
+                    let audit = context.state.memory.map { memory in
+                        HouseholdEvidence.Audit(version: memory.version, eligible: context.eligible.count,
+                            unknownTiming: context.eligible.filter { memory.byLabel[$0]?.typicalNextDay == nil }.count,
+                            stateBytes: try? GroceryDecisionContext.encoder.encode(context.state).count,
+                            trips: memory.trips)
+                    }
+                    return (context,audit)
+                }.value
+                try Task.checkCancellation()
+                localAudit = audit
+                let input = HouseholdEvidence.publish ? rich : context
                 candidateCount = input.eligible.count
                 guard let inputDigest = self.digest(input) else { throw GroceryDecisionError.invalidResponse }
                 let ids = try await client.evaluate(provider: connection.provider,
                     key: connection.key, context: input, onRequest: reserve)
                 try Task.checkCancellation()
-                guard self.generation == current, self.isCurrent(store, listID: listID, revision: revision) else {
+                guard self.generation == current, watermark == store.groceryRevision, self.isCurrent(store, listID: listID, revision: revision) else {
                     record(.superseded, returnedCount: ids.count)
                     return
                 }
                 let details = try await client.recommendationDetails(ids, provider: connection.provider,
                     key: connection.key, context: input, onRequest: reserve)
                 try Task.checkCancellation()
-                guard self.generation == current, self.isCurrent(store, listID: listID, revision: revision) else {
+                guard self.generation == current, watermark == store.groceryRevision, self.isCurrent(store, listID: listID, revision: revision) else {
                     record(.superseded, returnedCount: ids.count)
                     return
                 }
-                guard store.data.decisionBatches.first(where: { $0.listID == listID }) == previousBatch,
+                guard watermark == store.groceryRevision, zone == TimeZone.current,
+                      Calendar.current.isDate(now, inSameDayAs: .now),
+                      store.data.decisionBatches.first(where: { $0.listID == listID }) == previousBatch,
                       force || !store.listInteractionActive else { record(.superseded); return }
                 let allowed = Set(input.eligible.compactMap(input.productID(for:)))
                 guard ids.count <= GroceryDecisionContext.maxRecommendations,

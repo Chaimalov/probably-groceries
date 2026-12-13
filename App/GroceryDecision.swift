@@ -74,6 +74,24 @@ struct GroceryDecisionContext {
     }
     struct State: Codable {
         var memory: HouseholdEvidence? = nil
+        var priorSystemChoices: [String]? = nil
+        var pageOfTotalProducts: Int? = nil
+
+        func page(labels: Set<String>) -> Self {
+            var subset = self
+            subset.pageOfTotalProducts = products.count
+            subset.products = products.filter { labels.contains($0.label) }
+            let otherActive = products.filter { active.contains($0.label) && !labels.contains($0.label) }
+            subset.activeWithoutHistory += otherActive.map(\.name)
+            subset.active = active.filter { labels.contains($0) }
+            subset.deferred = deferred.filter { labels.contains($0) }
+            subset.priorSystemChoices = priorSystemChoices?.filter { labels.contains($0) }
+            if var memory {
+                memory.byLabel = memory.byLabel.filter { labels.contains($0.key) }
+                subset.memory = memory
+            }
+            return subset
+        }
         var today: Int
         var products: [ProductEvidence]
         var active: [String]
@@ -137,6 +155,7 @@ struct GroceryDecisionContext {
         for deferral in data.deferrals where deferral.listID == listID && deferral.origin != .manual {
             guard let recorded = deferral.recordedAt, recorded >= cutoff, recorded <= now else { continue }
             let representative = representatives[deferral.productID] ?? deferral.productID
+            if evidence && deferral.origin == nil { continue }
             if deferral.origin != nil {
                 dismissals[representative] = max(dismissals[representative] ?? .distantPast, recorded)
             }
@@ -164,6 +183,10 @@ struct GroceryDecisionContext {
         var state = State(today: day(now), products: productRows, active: activeLabels, deferred: deferredLabels,
             activeWithoutHistory: namesWithoutHistory(active), deferredWithoutHistory: namesWithoutHistory(deferred))
         if evidence {
+            if let batch = data.decisionBatches.first(where: { $0.listID == listID }),
+               batch.generatedAt <= now, now.timeIntervalSince(batch.generatedAt) < 7*86400 {
+                state.priorSystemChoices = batch.recommendations.compactMap { labels[$0] }.sorted()
+            }
             state.memory = HouseholdEvidence(purchases: Array(retained), representatives: representatives,
                 labels: labels, products: products, active: active, dismissals: dismissals,
                 observations: data.observations.filter { $0.list == listID && $0.available >= cutoff },
