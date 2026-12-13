@@ -131,6 +131,7 @@ struct ShoppingView: View {
         .tint(listTint)
     }
 
+    @ScaledMetric(relativeTo: .largeTitle) private var titleHeight: CGFloat = 52
     @State private var titleVisibility = ShoppingTitleVisibility()
 
     // The heading has ordinary list geometry. Only the compact label observes
@@ -140,16 +141,13 @@ struct ShoppingView: View {
             .font(.largeTitle.bold())
             .foregroundStyle(listTint)
             .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: titleHeight, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("shopping-heading")
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .selectionDisabled(true)
-            .onScrollVisibilityChange(threshold: 0.2) { visible in
-                titleVisibility.expanded = visible
-            }
     }
 
     private var shoppingContent: some View {
@@ -295,6 +293,12 @@ struct ShoppingView: View {
                     }
                 }
                 .listStyle(.plain)
+                .onScrollGeometryChange(for: ShoppingTitlePosition.self) { geometry in
+                    ShoppingTitlePosition(distance: geometry.contentOffset.y + geometry.contentInsets.top,
+                                          titleHeight: titleHeight)
+                } action: { _, position in
+                    titleVisibility.update(position)
+                }
                 .scrollContentBackground(.hidden)
                 .background { Theme.canvas.ignoresSafeArea() }
                 .listRowSeparator(.hidden, edges: .all)
@@ -1537,7 +1541,12 @@ private struct ShoppingCheckHitTarget: Shape {
 
 @Observable
 private final class ShoppingTitleVisibility {
-    var expanded = true
+    private(set) var expanded = true
+
+    func update(_ position: ShoppingTitlePosition) {
+        let compact = position.compactTitleVisible(previous: !expanded)
+        if compact == expanded { expanded = !compact }
+    }
 }
 
 private struct CompactShoppingTitle: View {
@@ -1551,6 +1560,7 @@ private struct CompactShoppingTitle: View {
             .lineLimit(1)
             .opacity(visibility.expanded ? 0 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: visibility.expanded)
+            .accessibilityIdentifier("shopping-compact-title")
             .accessibilityHidden(visibility.expanded)
             .allowsHitTesting(false)
     }

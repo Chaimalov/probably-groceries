@@ -24,11 +24,15 @@ final class ProbablyGroceriesUITests: XCTestCase {
         defer { app.terminate() }
         let proposal = app.buttons["proposal-edit"]
         XCTAssertTrue(proposal.waitForExistence(timeout: 10))
+        let compact = app.staticTexts["shopping-compact-title"]
+        XCTAssertFalse(compact.exists)
         let start = proposal.frame.minY
         app.swipeUp()
+        XCTAssertTrue(compact.waitForExistence(timeout: 5))
         app.swipeDown()
         app.swipeDown()
         XCTAssertTrue(proposal.waitForExistence(timeout: 5))
+        XCTAssertTrue(compact.waitForNonExistence(timeout: 5))
         for _ in 0..<4 {
             XCTAssertEqual(proposal.frame.minY, start, accuracy: 2)
             Thread.sleep(forTimeInterval: 0.12)
