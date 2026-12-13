@@ -4,7 +4,7 @@ Base faea6bcdbd9bd5865fb7c53e988002cec4ef7b94. The [brief](LIVING-HOUSEHOLD.md) 
 
 ## Baseline and plan
 
-1. Preserve v2 as control. [Context](../App/GroceryDecision.swift) uses 500 check-offs / 180 days, UTC days, latest representative of reviewed links, up to five matching amounts. Active and deferred identities and normalized names are excluded. [Client](../App/GroceryDecisionClient.swift) compares bounded group winners and refills the winning group up to five. At 137 eligible Jev products that means six groups, 1 request for all empty, up to 11 including details. The old local limit counts 20 **saved** batches per UTC day. No individual forecasts, historical exposures, or matched live responses supplied. The previous Python benchmark ranks last dates only. C precision, recall and actual usage unavailable.
+1. Preserve v2 as control. [Context](../App/GroceryDecision.swift) uses 500 check-offs / 180 days, UTC days, latest representative of reviewed links, up to five matching amounts. Active and deferred identities and normalized names are excluded. [Client](../App/GroceryDecisionClient.swift) compares bounded group winners and refills the winning group up to five. At 137 eligible Jev products that means six groups, 1 request for all empty, up to 11 including details. The old local limit counts 20 **saved** batches per UTC day. The available historical export has check-offs but no decision batches, historical exposures or matched live responses. The previous Python benchmark ranks last dates only. C precision, recall and actual usage unavailable.
 2. Extend the existing context off the rendering path, distinguish manual removals, derive memory from corrected check-offs. Reuse [sync](../App/SyncJournal.swift) records and [Living List](../App/LivingList.swift) projection. Stable cycle IDs use list, product and last purchase. Adoption creates a real item, purchase writes a separate event, undo removes its effect. Suppression lasts 72h, refresh freshness 6h, projection TTL 7 days. Watch offline commands revalidate cycle, widgets and Siri use the existing store. Never infer visibility from a batch.
 3. Bound requests before transport, preserve sponsorship, debounce and claim. Validate via host domain tests, rolling replay and PR build. Release only safe infrastructure until V06 passes. No additional paid shadow traffic.
 
@@ -73,12 +73,12 @@ Links below point to the implementation and tests. "Implemented" means code exis
 | Q01 | implemented | [Tests](../Tests/HouseholdTests.swift) Recurrence, quantities, one-offs, changes, ambiguous trips and DST. Annual routine unproven. |
 | Q02 | implemented | [Control](../Tests/GroceryDecisionTests.swift) Mock transport errors, paging, cap, untrusted names, invalid responses, budget tests. Live failures unverified. |
 | Q03 | blocked | [Watch](../Tests/WatchShoppingTests.swift) Host convergence tests. Physical two-account, revoke and reinstall checks pending. |
-| Q04 | blocked | [Checklist](LIVING-LIST.md) Build and domain checks separate from physical visual and scrolling validation. |
+| Q04 | implemented | [Simulator](https://github.com/Chaimalov/probably-groceries/actions/runs/49149351425/job/151193595844) passed fidelity and stable check-off. [Physical checks](LIVING-LIST.md) remain. |
 | Q05 | implemented | [Tests](../Tests/HouseholdTests.swift) Late arrival, unknowns, empty replies, reversal, repeated predictions and deterministic rebuild. |
 | S01 | verified | [Report](HOUSEHOLD-REPORT.md) Baseline audit and reproducible experiments. |
 | S02 | implemented | [Service](../App/GroceryDecisionService.swift) Local shadow plus gated D adapter and existing list path. |
 | S03 | implemented | [Tests](../Tests/HouseholdTests.swift) See CI and experiment section. Real quality gate remains closed. |
-| S04 | blocked | [Checklist](LIVING-LIST.md) Release status tracked on PR and TestFlight workflow. |
+| S04 | verified | [Processing and assignment](https://github.com/Chaimalov/probably-groceries/actions/runs/49151288963/job/151201520865) confirmed both groups. |
 
 ## Experiment log
 
@@ -91,3 +91,11 @@ Links below point to the implementation and tests. "Implemented" means code exis
 | Next basket | 44 / 205 / 71 | 56 / 205 / 71 | 57 / 205 / 71 | 41 |
 
 Seven-day churn (sum of consecutive symmetric differences) was 10, 76 and 84 respectively. Highly periodic synthetic demand rewards recurrence and overstates predictability. Pooling had no seven-day hit advantage over B and increased turnover. Keep conditional intervals descriptive, leave pooling out of the production adapter and withhold probabilities. A and B always emitted five here. D can return none. Provider C/D quality, exposure bias, paired uncertainty and dollar cost remain unmeasured. No paid shadow calls. Subsequent changes add oversized-context paging and observation lifecycle checks. See [PR 54](https://github.com/Chaimalov/probably-groceries/pull/54) for final checks and [release workflow](https://github.com/Chaimalov/probably-groceries/actions/workflows/testflight.yml) for processing and assignment.
+
+
+## Release verification • 13 December 2026
+
+- [PR 54 final checks](https://github.com/Chaimalov/probably-groceries/actions/runs/49149351425) at 8f080eaaaedec8a73ba436441a4e3fdc6a8dec37 passed 85 domain tests, iOS and watchOS compilation, and testRemindersFidelityAndStableCheckoff on the iPhone simulator.
+- [Main checks](https://github.com/Chaimalov/probably-groceries/actions/runs/49151102901) at 55820a4d60c3576c42c351df5beaca4165ef5d45 passed 85 tests with zero failures.
+- [TestFlight 0.1.0 (98)](https://github.com/Chaimalov/probably-groceries/actions/runs/49151288963) processed VALID. Internal and external beta testing active. Both existing groups confirmed, one external. Availability does not imply installation.
+- Release includes local evidence audit, bounded transport, feedback capture and stricter batch handling. Strategy C remains live. V06 blocks publication of D. No real diagnostics or household-level results are committed.
