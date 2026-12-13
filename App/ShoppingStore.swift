@@ -16,7 +16,17 @@ final class ShoppingStore: ObservableObject {
     }
     @Published var widgetNavigation: WidgetNavigation?
 
-    @Published private(set) var data: ShoppingData { didSet { proposalCache = nil } }
+    @Published private(set) var data: ShoppingData {
+        didSet {
+            proposalCache = nil
+            orderedCache.removeAll(keepingCapacity: true)
+            purchaseCache = nil
+        }
+    }
+    // List rows and search read these repeatedly during a single layout.
+    // Invalidate on every mutation, including CloudKit merges and undo.
+    private var orderedCache: [UUID: [ShoppingItem]] = [:]
+    private var purchaseCache: (list: UUID, events: [Purchase])?
     private var proposalCache: (list: UUID, date: Date, rows: [LivingProposal])?
     @Published private(set) var selectedListID: UUID
     @Published private(set) var storageError: String?
@@ -203,8 +213,9 @@ final class ShoppingStore: ObservableObject {
     var items: [ShoppingItem] { orderedItems(in: selectedListID) }
 
     private func orderedItems(in listID: UUID) -> [ShoppingItem] {
+        if let cached = orderedCache[listID] { return cached }
         let positions = ShoppingRouteOrder.positions(from: data.purchases.filter { $0.listID == listID })
-        return data.items.filter { $0.listID == listID }.sorted { left, right in
+        let ordered = data.items.filter { $0.listID == listID }.sorted { left, right in
             switch (left.manualOrder, right.manualOrder) {
             case let (a?, b?) where a != b: return a < b
             case (_?, nil): return true
@@ -220,10 +231,15 @@ final class ShoppingStore: ObservableObject {
                 return left.id.uuidString < right.id.uuidString
             }
         }
+        orderedCache[listID] = ordered
+        return ordered
     }
     var purchases: [Purchase] {
-        data.purchases.filter { $0.listID == selectedListID }
+        if let cached = purchaseCache, cached.list == selectedListID { return cached.events }
+        let events = data.purchases.filter { $0.listID == selectedListID }
             .sorted { $0.purchasedAt > $1.purchasedAt }
+        purchaseCache = (selectedListID, events)
+        return events
     }
     var recentPurchases: [Purchase] {
         Array(purchases.prefix(5))

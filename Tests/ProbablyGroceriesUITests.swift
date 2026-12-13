@@ -81,8 +81,11 @@ final class ProbablyGroceriesUITests: XCTestCase {
         let introduction = app.buttons.matching(NSPredicate(format: "label IN %@", ["Continue", "המשך", "להמשיך"])).firstMatch
         if introduction.waitForExistence(timeout: 2) { introduction.tap() }
         search.tap()
+        // Each character triggers a filtered List diff. Wait for the native
+        // field to publish the full value before checking the result rows.
         search.typeText("ירקות")
-        XCTAssertEqual(search.value as? String, "ירקות")
+        let queryEntered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "ירקות"), object: search)
+        XCTAssertEqual(XCTWaiter.wait(for: [queryEntered], timeout: 10), .completed)
         XCTAssertTrue(app.buttons["ירקות"].waitForExistence(timeout: 5))
         let filtered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["קפואים"])
         XCTAssertEqual(XCTWaiter.wait(for: [filtered], timeout: 5), .completed)
