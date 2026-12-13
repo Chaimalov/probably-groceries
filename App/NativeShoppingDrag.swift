@@ -87,9 +87,37 @@ struct ShoppingDragPreviewContent {
     var isSection = false
 }
 
+// Sample only when a gesture or search needs hit testing. The same UIKit
+// anchors already follow List recycling, with no scroll-driven SwiftUI writes.
+@MainActor
+final class ShoppingItemFrameRegistry {
+    private let views = NSMapTable<NSUUID, UIView>.strongToWeakObjects()
+
+    func track(_ view: UIView, id: UUID) {
+        views.setObject(view, forKey: id as NSUUID)
+    }
+
+    func remove(_ view: UIView, id: UUID) {
+        if views.object(forKey: id as NSUUID) === view {
+            views.removeObject(forKey: id as NSUUID)
+        }
+    }
+
+    func snapshot() -> [UUID: CGRect] {
+        var frames: [UUID: CGRect] = [:]
+        for case let id as NSUUID in views.keyEnumerator() {
+            guard let view = views.object(forKey: id), let window = view.window else { continue }
+            let frame = view.convert(view.bounds, to: window)
+            if frame.intersects(window.bounds) { frames[id as UUID] = frame }
+        }
+        return frames
+    }
+}
+
 struct NativeShoppingDrag: UIViewRepresentable {
     let entry: ShoppingDragEntry
     let listID: UUID
+    let registry: ShoppingItemFrameRegistry
     let enabled: Bool
     let tint: UIColor
     let previewContent: ShoppingDragPreviewContent
@@ -101,6 +129,7 @@ struct NativeShoppingDrag: UIViewRepresentable {
         let view = Anchor()
         view.isUserInteractionEnabled = false
         view.isAccessibilityElement = false
+        if case .item(let id) = entry { registry.track(view, id: id) }
         view.attach = { [weak coordinator = context.coordinator] anchor in
             coordinator?.attach(to: anchor) ?? false
         }
@@ -108,12 +137,18 @@ struct NativeShoppingDrag: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Anchor, context: Context) {
+        let previous = context.coordinator.parent
+        if previous.entry != entry || previous.registry !== registry {
+            if case .item(let id) = previous.entry { previous.registry.remove(view, id: id) }
+            if case .item(let id) = entry { registry.track(view, id: id) }
+        }
         context.coordinator.parent = self
         context.coordinator.drag?.isEnabled = enabled
         context.coordinator.attach(to: view)
     }
 
     static func dismantleUIView(_ view: Anchor, coordinator: Coordinator) {
+        if case .item(let id) = coordinator.parent.entry { coordinator.parent.registry.remove(view, id: id) }
         view.attach = nil
         coordinator.detach()
     }

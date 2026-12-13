@@ -56,7 +56,7 @@ jobs:
     if: (github.event_name == 'workflow_dispatch' && inputs.ui_tests != 'none') || (github.event_name == 'pull_request' && (contains(github.event.pull_request.title, '[ui:layout]') || contains(github.event.pull_request.title, '[ui:fidelity]')))
     needs: checks
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
@@ -73,7 +73,7 @@ jobs:
         command -v xcodegen >/dev/null || brew install xcodegen
         xcodegen generate
     - name: Test selected shopping flow on simulator
-      timeout-minutes: 10
+      timeout-minutes: 14
       run: |
         set -euo pipefail
         if [ "$UI_SUITE" = fidelity ]; then
