@@ -27,7 +27,7 @@ extension ShoppingData {
               let batch = decisionBatches.first(where: { $0.listID == list }),
               batch.historyRevision != nil, batch.generatedAt <= now,
               now.timeIntervalSince(batch.generatedAt) < 7 * 86400 else { return [] }
-        let context = GroceryDecisionContext(data: self, listID: list, now: now)
+        let context = GroceryDecisionContext(data: self, listID: list, now: now, fullWindow: batch.forecast?.strategy == 3)
         let groups = ProductLearning.groups(in: self, listID: list)
         let positions = ShoppingRouteOrder.positions(from: purchases.filter { $0.listID == list })
         let rows: [LivingProposal] = context.suggestions(from: batch, in: self).compactMap { suggestion in

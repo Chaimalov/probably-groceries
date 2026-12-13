@@ -34,6 +34,11 @@ struct PredictionDiagnostics: Encodable {
         let elapsedSeconds: TimeInterval
         let result: Result
         let returnedCount: Int?
+        var reportedTokens: Int? = nil
+        var meteredResponses: Int = 0
+        var eligibleCount: Int? = nil
+        var strategy: Int? = nil
+        var changedIDs: Int? = nil
     }
 
     struct DraftSummary: Encodable {

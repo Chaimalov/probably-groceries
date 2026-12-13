@@ -136,3 +136,22 @@ struct HouseholdEvidence: Codable {
         byLabel = profiles
     }
 }
+
+/// Synchronous reservation immediately before each transport call on the sponsor.
+struct ForecastBudget {
+    let defaults: UserDefaults
+    let scope: UUID
+    var calendar = Calendar.current
+    private var key: String { "forecastAttempts.v1." + scope.uuidString }
+
+    @MainActor
+    func reserve(first: Bool, at date: Date) throws {
+        let day = Int(calendar.startOfDay(for: date).timeIntervalSince1970)
+        var entry = defaults.array(forKey: key) as? [Int] ?? []
+        if entry.count != 3 || entry.first != day { entry = [day,0,0] }
+        guard entry[2] < 24, !first || entry[1] < 4 else { throw GroceryDecisionError.quota }
+        if first { entry[1] += 1 }
+        entry[2] += 1
+        defaults.set(entry, forKey: key)
+    }
+}

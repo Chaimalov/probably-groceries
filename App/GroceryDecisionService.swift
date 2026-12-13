@@ -282,7 +282,7 @@ final class GroceryDecisionService: ObservableObject {
             LivingProposal.mayRefresh(lastPurchase: store.purchases.first?.purchasedAt, now: now)) else { return }
         guard force || (outcomes[listID]?.retryAt ?? .distantPast) <= now else { return }
         guard force || now.timeIntervalSince(lastRequestAt[listID] ?? .distantPast) >= 60 else { return }
-        let context = GroceryDecisionContext(data: store.data, listID: listID, now: now)
+        let context = GroceryDecisionContext(data: store.data, listID: listID, now: now, fullWindow: HouseholdEvidence.publish)
         guard !context.eligible.isEmpty, let revision = digest(context),
               let historyRevision = digest(context, includeSuppressions: false) else { return }
         if !force, let cached = cachedBatch(in: store.data, listID: listID, context: context, now: now),
@@ -303,6 +303,19 @@ final class GroceryDecisionService: ObservableObject {
             var started: Date?
             var requestCount = 0
             var requestBytes = 0
+            var tokens = 0
+            var metered = 0
+            var changed: Int?
+            var candidateCount = context.eligible.count
+            let budget = ForecastBudget(defaults: self.defaults, scope: listID)
+            @MainActor
+            func reserve(_ bytes: Int) throws {
+                guard let store, self.generation == current, self.sponsors(listID),
+                      self.isCurrent(store, listID: listID, revision: revision) else { throw CancellationError() }
+                try budget.reserve(first: requestCount == 0, at: .now)
+                requestCount += 1
+                requestBytes += bytes
+            }
             @MainActor
             func record(_ result: PredictionDiagnostics.Attempt.Result, returnedCount: Int? = nil) {
                 guard self.generation == current, let started else { return }
@@ -312,7 +325,10 @@ final class GroceryDecisionService: ObservableObject {
                     contractVersion: GroceryDecisionContext.version,
                     requestCount: requestCount, requestBytes: requestBytes,
                     elapsedSeconds: max(0, Date.now.timeIntervalSince(started)),
-                    result: result, returnedCount: returnedCount)
+                    result: result, returnedCount: returnedCount,
+                    reportedTokens: metered == 0 ? nil : tokens, meteredResponses: metered,
+                    eligibleCount: candidateCount, strategy: HouseholdEvidence.publish ? 3 : 2,
+                    changedIDs: changed)
             }
             do {
                 try await Task.sleep(for: .seconds(1))
@@ -327,22 +343,28 @@ final class GroceryDecisionService: ObservableObject {
                       store.data.decisionBatches.first(where: { $0.listID == listID }) == previousBatch else { return }
                 try Task.checkCancellation()
                 started = .now
-                let client = GroceryDecisionClient(session: self.session)
-                let ids = try await client.evaluate(
-                    provider: connection.provider, key: connection.key, context: context) { byteCount in
-                    requestCount += 1
-                    requestBytes += byteCount
-                }
+                let client = GroceryDecisionClient(session: self.session, reportTokens: { count in
+                    tokens += count
+                    metered += 1
+                })
+                let input: GroceryDecisionContext
+                if HouseholdEvidence.publish {
+                    let snapshot = store.data
+                    input = await Task.detached(priority: .utility) {
+                        GroceryDecisionContext(data: snapshot, listID: listID, now: now, evidence: true)
+                    }.value
+                } else { input = context }
+                candidateCount = input.eligible.count
+                guard let inputDigest = self.digest(input) else { throw GroceryDecisionError.invalidResponse }
+                let ids = try await client.evaluate(provider: connection.provider,
+                    key: connection.key, context: input, onRequest: reserve)
                 try Task.checkCancellation()
                 guard self.generation == current, self.isCurrent(store, listID: listID, revision: revision) else {
                     record(.superseded, returnedCount: ids.count)
                     return
                 }
-                let details = try? await client.recommendationDetails(ids, provider: connection.provider,
-                    key: connection.key, context: context) { byteCount in
-                        requestCount += 1
-                        requestBytes += byteCount
-                    }
+                let details = try await client.recommendationDetails(ids, provider: connection.provider,
+                    key: connection.key, context: input, onRequest: reserve)
                 try Task.checkCancellation()
                 guard self.generation == current, self.isCurrent(store, listID: listID, revision: revision) else {
                     record(.superseded, returnedCount: ids.count)
@@ -350,11 +372,23 @@ final class GroceryDecisionService: ObservableObject {
                 }
                 guard store.data.decisionBatches.first(where: { $0.listID == listID }) == previousBatch,
                       force || !store.listInteractionActive else { record(.superseded); return }
+                let allowed = Set(input.eligible.compactMap(input.productID(for:)))
+                guard ids.count <= GroceryDecisionContext.maxRecommendations,
+                      Set(ids).count == ids.count, Set(ids).isSubset(of: allowed),
+                      details.quantities.allSatisfy({ ids.contains($0.key) &&
+                          input.supportedQuantities(for: $0.key).contains($0.value) })
+                else { throw GroceryDecisionError.invalidResponse }
+                changed = Set(previousBatch?.recommendations ?? []).symmetricDifference(ids).count
+                let generated = Date.now
+                let metadata = GroceryDecisionBatch.Forecast(model: connection.provider.model,
+                    schema: GroceryDecisionContext.version, strategy: HouseholdEvidence.publish ? 3 : 2,
+                    generation: current, asOf: now, digest: inputDigest,
+                    validUntil: generated.addingTimeInterval(7 * 86400), eligible: candidateCount, empty: ids.isEmpty)
                 let saved = store.saveDecisionBatch(GroceryDecisionBatch(listID: listID, revision: revision,
-                    generatedAt: .now, provider: connection.provider,
+                    generatedAt: generated, provider: connection.provider,
                     sponsor: connection.sponsor.isEmpty ? "שותף ברשימה" : connection.sponsor,
                     sponsorID: self.sponsorID, recommendations: ids, historyRevision: historyRevision,
-                    reasons: details?.reasons, suggestedQuantities: details?.quantities))
+                    reasons: details.reasons, forecast: metadata, suggestedQuantities: details.quantities))
                 if saved { usage.recordSavedBatch(at: .now) }
                 record(saved ? (ids.isEmpty ? .savedEmpty : .savedRecommendations) : .persistenceFailed,
                        returnedCount: ids.count)
@@ -375,10 +409,10 @@ final class GroceryDecisionService: ObservableObject {
                 switch error as? GroceryDecisionError {
                 case .rateLimited, .temporarilyUnavailable:
                     retry = self.providerCooldowns[connection.provider]?.until.timeIntervalSinceNow ?? 60
-                case .quota: retry = 86400 - Date.now.timeIntervalSince1970.truncatingRemainder(dividingBy: 86400)
+                case .quota: retry = Calendar.current.dateInterval(of: .day, for: .now)?.end.timeIntervalSinceNow ?? 3600
                 case .unauthorized, .forbidden, .credits, .rejectedRequest, .invalidResponse, .malformedResponse, .refused, .inputTooLarge:
                     retry = 3600
-                default: retry = 60 * pow(2, Double(failures - 1))
+                default: retry = 60 * pow(2, Double(failures - 1)) + Double.random(in: 0...15)
                 }
                 self.outcomes[listID] = Outcome(message: self.message(for: error),
                     retryAt: .now.addingTimeInterval(retry), failures: failures)
@@ -389,7 +423,7 @@ final class GroceryDecisionService: ObservableObject {
     private func isCurrent(_ store: ShoppingStore, listID: UUID, revision: String) -> Bool {
         guard online, store.selectedListID == listID, store.currentList.decisionRecommendations == true,
               store.canGenerateRecommendations(for: listID) else { return false }
-        return digest(GroceryDecisionContext(data: store.data, listID: listID, now: .now)) == revision
+        return digest(GroceryDecisionContext(data: store.data, listID: listID, now: .now, fullWindow: HouseholdEvidence.publish)) == revision
     }
 
     private func message(for error: Error) -> String {
