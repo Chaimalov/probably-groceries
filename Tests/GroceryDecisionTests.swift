@@ -24,6 +24,55 @@ final class GroceryDecisionTests: XCTestCase {
         GroceryDecisionContext(data: data, listID: listID, now: now)
     }
 
+    private func livingFixture() -> ShoppingData {
+        var data = fixture(products: 2)
+        data.lists[0].decisionRecommendations = true
+        data.decisionBatches = [GroceryDecisionBatch(listID: listID, revision: "r",
+            generatedAt: .now.addingTimeInterval(-60), provider: .jev, sponsor: "", sponsorID: "a",
+            recommendations: data.products.map(\.id), historyRevision: "h")]
+        for i in data.purchases.indices {
+            data.purchases[i].purchasedAt = Date.now.addingTimeInterval(-86400)
+        }
+        return data
+    }
+
+    func testConcurrentPromotionAndDismissalSurviveSharedBatchRefresh() throws {
+        var data = livingFixture()
+        let row = try XCTUnwrap(data.proposals(in: listID).first)
+        var other = data
+        other.decisionBatches[0].sponsorID = "b"
+        other.decisionBatches[0].generatedAt = .now
+        let item = try XCTUnwrap(data.insertItem(name: row.suggestion.product.name, quantity: 7,
+            category: nil, department: nil, urgent: true, listID: listID, productScope: Set(data.products.map(\.id))))
+        XCTAssertEqual(item.id, row.id)
+        XCTAssertEqual(item.quantity, 7)
+        XCTAssertEqual(data.purchases.count, 2)
+        let second = try XCTUnwrap(data.proposals(in: listID).first)
+        data.deferrals = [Deferral(productID: second.item.productID, until: .now.addingTimeInterval(3600),
+                                   recordedAt: .now, listID: listID)]
+        var journal = SyncJournal()
+        let key = "decision_\(listID.uuidString)"
+        XCTAssertTrue(journal.merge(SyncRevision(key: key, modifiedAt: .now,
+            payload: SyncJournal.records(in: other)[key]), into: &data))
+        XCTAssertTrue(data.proposals(in: listID).isEmpty)
+        XCTAssertEqual(data.items, [item])
+        XCTAssertEqual(data.deferrals.count, 1)
+    }
+
+    func testOfflineCommandAfterBatchReplacementAndShoppingBoundary() throws {
+        var data = livingFixture()
+        let row = try XCTUnwrap(data.proposals(in: listID).first)
+        let command = WatchPurchaseCommand(id: UUID(), itemID: row.id, listID: listID, purchased: true,
+            date: .now, proposedProduct: row.item.productID, proposedQuantity: 4)
+        data.decisionBatches = []
+        XCTAssertEqual(data.offlineProposal(for: command)?.quantity, 4)
+        data.purchases.append(Purchase(id: row.id, productID: row.item.productID, quantity: 4,
+            purchasedAt: now, sourceItemID: row.id))
+        XCTAssertNil(data.offlineProposal(for: command))
+        XCTAssertFalse(LivingProposal.mayRefresh(lastPurchase: now, now: now.addingTimeInterval(30)))
+        XCTAssertTrue(LivingProposal.mayRefresh(lastPurchase: now, now: now.addingTimeInterval(10800)))
+    }
+
     func testSinglePurchasesReachBothProvidersAndJevBatchesAllChoices() async throws {
         let data = fixture(products: 126)
         let input = context(data)

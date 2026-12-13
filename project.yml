@@ -40,6 +40,7 @@ targets:
         CKSharingSupported: true
         LSApplicationQueriesSchemes: [chaimalov-recipes]
         UIBackgroundModes: [remote-notification, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.chaimalov.probablygroceries.refresh]
         CFBundleURLTypes:
           - CFBundleURLSchemes:
               - probablygroceries
@@ -150,6 +151,7 @@ targets:
       - App/GroceryCapture.swift
       - Tests/GroceryCaptureTests.swift
       - App/ShoppingSession.swift
+      - App/LivingList.swift
       - App/GroceryDecision.swift
       - App/GroceryDecisionClient.swift
       - Tests/GroceryDecisionTests.swift

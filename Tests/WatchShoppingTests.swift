@@ -2,6 +2,21 @@ import Foundation
 import XCTest
 
 final class WatchShoppingTests: XCTestCase {
+    func testQueuedDismissalNeverRemovesPromotedManualRow() throws {
+        let list = UUID(), product = UUID()
+        var row = WatchShoppingSnapshot.Row(id: UUID(), name: "חלב", quantity: 1, unit: nil,
+            section: "מקרר", note: nil, purchased: false, proposedProduct: product)
+        let command = WatchPurchaseCommand(id: UUID(), itemID: row.id, listID: list,
+            purchased: false, date: .now, proposedProduct: product, dismissed: true)
+        let pending = try JSONDecoder().decode([WatchPurchaseCommand].self, from: JSONEncoder().encode([command]))
+        var snapshot = WatchShoppingSnapshot(date: .now, selectedListID: list,
+            lists: [.init(id: list, name: "קניות", tint: "green", sections: ["מקרר"], rows: [row])], receipts: [])
+        XCTAssertTrue(snapshot.overlaying(pending).lists[0].rows.isEmpty)
+        row.proposedProduct = nil
+        snapshot.lists[0].rows = [row]
+        XCTAssertEqual(snapshot.overlaying(pending).lists[0].rows.count, 1)
+    }
+
     func testUrgencySurvivesTransferAndOfflinePurchase() throws {
         let list = UUID()
         let row = WatchShoppingSnapshot.Row(id: UUID(), name: "חלב", quantity: 3, unit: "ליטר",

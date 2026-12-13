@@ -131,7 +131,7 @@ struct ShoppingPreparationView: View {
             .listRowSpacing(0)
             .listSectionSpacing(8)
             .environment(\.defaultMinListRowHeight, 44)
-            .navigationTitle("קנייה חדשה")
+            .navigationTitle("טיוטת קניות")
             .tint(Theme.tint(for: store.currentList.tintName))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

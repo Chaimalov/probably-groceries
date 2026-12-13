@@ -154,7 +154,12 @@ private struct WatchShoppingView: View {
             mark(true, row: row, listID: list.id)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "circle").font(.title3).foregroundStyle(tint)
+                if row.proposedProduct != nil {
+                    Circle().stroke(style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                        .frame(width: 20, height: 20).foregroundStyle(proposalGold)
+                } else {
+                    Image(systemName: "circle").font(.title3).foregroundStyle(tint)
+                }
                 rowContent(row)
                 Spacer(minLength: 0)
             }
@@ -162,13 +167,24 @@ private struct WatchShoppingView: View {
         }
         .disabled(tapLocked)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(row.proposedProduct == nil ? Text("") : Text("המלצה"))
         .accessibilityHint(Text("סימון כמוצר שנוסף לעגלה"))
+        .swipeActions {
+            if row.proposedProduct != nil {
+                Button(role: .destructive) {
+                    _ = store.setPurchased(false, row: row, listID: list.id, dismiss: true)
+                } label: { Label("הסרת המלצה", systemImage: "trash") }
+            }
+        }
     }
+
+    private let proposalGold = Color(red: 0.91, green: 0.77, blue: 0.46)
 
     private func rowContent(_ row: WatchShoppingSnapshot.Row) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(row.name).font(.body.weight(.medium))
+                    .foregroundStyle(row.proposedProduct != nil && !row.purchased ? proposalGold : Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 if row.isUrgent == true {
                     Image(systemName: "flag.fill")

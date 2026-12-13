@@ -132,7 +132,8 @@ extension ShoppingData {
             items[index].isUrgent = items[index].isUrgent || urgent
             if let department { items[index].sectionName = department.trimmingCharacters(in: .whitespacesAndNewlines) }
         } else {
-            items.append(ShoppingItem(id: UUID(), productID: productID,
+            let proposal = proposals(in: listID).first { $0.item.productID == productID }
+            items.append(ShoppingItem(id: proposal?.id ?? UUID(), productID: productID,
                                            quantity: max(1, quantity), addedAt: .now,
                                            listID: listID, isUrgent: urgent))
             items[items.count - 1].unit = products.first(where: { $0.id == productID })?.preferredUnit

@@ -16,9 +16,11 @@ final class ShoppingStore: ObservableObject {
     }
     @Published var widgetNavigation: WidgetNavigation?
 
-    @Published private(set) var data: ShoppingData
+    @Published private(set) var data: ShoppingData { didSet { proposalCache = nil } }
+    private var proposalCache: (list: UUID, date: Date, rows: [LivingProposal])?
     @Published private(set) var selectedListID: UUID
     @Published private(set) var storageError: String?
+    var listInteractionActive = false
     private var loadFailed = false
     @Published private(set) var syncStatus: PersonalCloudSync.Status = .local
 
@@ -372,14 +374,35 @@ final class ShoppingStore: ObservableObject {
         GroceryDecisionService.shared.schedule(store: self)
     }
 
+    var livingRows: [LivingProposal] {
+        if let cache = proposalCache, cache.list == selectedListID,
+           Date.now.timeIntervalSince(cache.date) < 30 { return cache.rows }
+        let rows = data.proposals(in: selectedListID)
+        proposalCache = (selectedListID, .now, rows)
+        return rows
+    }
+
     func add(_ suggestion: Suggestion) {
+        if let row = livingRows.first(where: { $0.suggestion.id == suggestion.id }) {
+            _ = promote(row)
+        }
+    }
+
+    @discardableResult
+    func promote(_ row: LivingProposal, buying: Bool = false) -> ShoppingItem? {
         guard canGenerateRecommendations(for: selectedListID),
-              let current = suggestions.first(where: { $0.id == suggestion.id }) else { return }
-        var item = ShoppingItem(id: UUID(), productID: current.id, quantity: current.quantity,
-            addedAt: .now, listID: selectedListID)
-        item.unit = current.product.preferredUnit
-        item.sectionName = purchases.first { $0.productID == current.id }?.sectionName
+              let current = data.proposals(in: selectedListID).first(where: { $0.id == row.id }) else { return nil }
+        var item = current.item
+        item.addedAt = .now
         data.items.append(item)
+        if !buying { persist() }
+        return item
+    }
+
+    func dismissProposal(_ row: LivingProposal) {
+        guard canGenerateRecommendations(for: selectedListID),
+              livingRows.contains(where: { $0.id == row.id }) else { return }
+        recordRemoval(row.item)
         persist()
     }
 
@@ -1093,6 +1116,7 @@ final class ShoppingStore: ObservableObject {
         WatchShoppingSnapshot(date: .now, selectedListID: selectedListID,
             lists: data.lists.map { list in
                 let active = orderedItems(in: list.id)
+                let proposals = data.proposals(in: list.id)
                 let recent = data.purchases.filter { $0.listID == list.id }
                     .sorted { $0.purchasedAt > $1.purchasedAt }.prefix(20)
                 var rows = active.map { item in
@@ -1101,6 +1125,12 @@ final class ShoppingStore: ObservableObject {
                         quantity: item.quantity, unit: item.unit,
                         section: section(for: item), note: item.note, purchased: false,
                         isUrgent: item.isUrgent)
+                }
+                rows += proposals.map { proposal in
+                    let item = proposal.item
+                    return WatchShoppingSnapshot.Row(id: item.id, name: proposal.suggestion.product.name,
+                        quantity: item.quantity, unit: item.unit, section: section(for: item),
+                        note: nil, purchased: false, proposedProduct: item.productID)
                 }
                 rows += recent.filter { purchase in !active.contains { $0.id == purchase.sourceItemID } }.map { purchase in
                     WatchShoppingSnapshot.Row(id: purchase.sourceItemID,
@@ -1122,6 +1152,12 @@ final class ShoppingStore: ObservableObject {
         for command in commands where !data.watchReceipts.contains(command.id) {
             // The receipt and domain mutation are saved in the same shopping.json write.
             data.watchReceipts.append(command.id)
+            guard canGenerateRecommendations(for: command.listID) else { persist(); continue }
+            if let item = data.offlineProposal(for: command) {
+                if command.dismissed == true { recordRemoval(item); persist(); continue }
+                if command.purchased { data.items.append(item) }
+            }
+            if command.dismissed == true { persist(); continue }
             if command.purchased,
                let item = data.items.first(where: { $0.id == command.itemID && $0.listID == command.listID }) {
                 buy(item, at: min(command.date, .now))

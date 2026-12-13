@@ -1,3 +1,4 @@
+import BackgroundTasks
 import SwiftUI
 
 @main
@@ -25,6 +26,14 @@ struct ProbablyGroceriesApp: App {
         return Bundle.main.preferredLocalizations.first != "en"
     }
 
+    private static let refreshID = "com.chaimalov.probablygroceries.refresh"
+
+    private static func requestRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: refreshID)
+        request.earliestBeginDate = Date.now.addingTimeInterval(3 * 3600)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
     init() {
         GroceryAppShortcuts.updateAppShortcutParameters()
         if ShoppingStore.shared.storageError == nil {
@@ -42,7 +51,7 @@ struct ProbablyGroceriesApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { ProductDecisionService.shared.schedule(store: store); store.refreshBadge() }
                     #if !targetEnvironment(simulator)
-                    if phase == .background { Task { await store.cloudSync.synchronize() } }
+                    if phase == .background { Self.requestRefresh(); Task { await store.cloudSync.synchronize() } }
                     #endif
                 }
                 .preferredColorScheme(testAppearance)
@@ -69,6 +78,10 @@ struct ProbablyGroceriesApp: App {
                     Button("ניסיון נוסף") { invitations.retry() }
                     Button("מאוחר יותר", role: .cancel) {}
                 } message: { Text(invitationError ?? "") }
+        }
+        .backgroundTask(.appRefresh(Self.refreshID)) {
+            await Self.requestRefresh()
+            await GroceryDecisionService.shared.refreshInBackground(store: ShoppingStore.shared)
         }
     }
 

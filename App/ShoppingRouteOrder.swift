@@ -15,20 +15,7 @@ enum ShoppingRouteOrder {
     }
 
     static func positions(from purchases: [Purchase]) -> [UUID: Double] {
-        let events = purchases.sorted {
-            if $0.purchasedAt != $1.purchasedAt { return $0.purchasedAt < $1.purchasedAt }
-            return $0.id.uuidString < $1.id.uuidString
-        }
-        var trips: [[Purchase]] = []
-        for event in events {
-            if let last = trips.last?.last,
-               event.purchasedAt.timeIntervalSince(last.purchasedAt) < ShoppingSession.inactivityThreshold {
-                trips[trips.count - 1].append(event)
-            } else {
-                trips.append([event])
-            }
-        }
-
+        let trips = ShoppingSession.groups(purchases)
         var observations: [UUID: [(position: Double, trip: Int)]] = [:]
         for (tripIndex, trip) in trips.enumerated() {
             // A second check-off of the same product on one trip is not a second aisle.

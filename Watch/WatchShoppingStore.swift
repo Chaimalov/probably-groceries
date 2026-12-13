@@ -42,10 +42,11 @@ final class WatchShoppingStore: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     @discardableResult
-    func setPurchased(_ purchased: Bool, row: WatchShoppingSnapshot.Row, listID: UUID) -> Bool {
+    func setPurchased(_ purchased: Bool, row: WatchShoppingSnapshot.Row, listID: UUID, dismiss: Bool = false) -> Bool {
         var updated = cache
         updated.pending.append(WatchPurchaseCommand(id: UUID(), itemID: row.id,
-            listID: listID, purchased: purchased, date: .now))
+            listID: listID, purchased: purchased, date: .now, proposedProduct: row.proposedProduct,
+            dismissed: dismiss ? true : nil, proposedQuantity: row.quantity, proposedUnit: row.unit))
         guard save(updated) else { return false }
         refresh()
         return true

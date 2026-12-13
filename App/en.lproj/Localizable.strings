@@ -305,3 +305,10 @@
 "בקיצורים, צרו קיצור עם הפעולה ״הכתבת מלל״ והעבירו את התוצאה לשדה ״מוצר״ בפעולה ״הוספת מוצר לקניות״. בחרו רשימה לפי הצורך. הזמינות דרך Siri תלויה בשפה ובגרסת המכשיר." = "In Shortcuts, create a shortcut with Dictate Text and pass the result to the Item field in Add Grocery Item. Choose a list if needed. Siri availability depends on your language and OS version.";
 "מוצר" = "Item";
 "רשימה" = "List";
+"טיוטת קניות" = "Shopping draft";
+"המלצה" = "Suggestion";
+"המלצה, סימון כנקנה" = "Suggestion, mark purchased";
+"הוספה ועריכה" = "Add and edit";
+"הסרת המלצה" = "Dismiss suggestion";
+"נקנה בעבר ברשימה הזו" = "Previously purchased on this list";
+"אפשר להוסיף מוצר בכפתור הפלוס." = "Tap plus to add an item.";

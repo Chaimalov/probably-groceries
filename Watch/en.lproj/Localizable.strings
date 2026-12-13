@@ -18,3 +18,5 @@
 "לא ניתן לפתוח את הרשימה שנשמרה" = "Unable to open the saved list";
 "השינוי לא נשמר. נסו שוב." = "The change was not saved. Try again.";
 "דחוף" = "Urgent";
+"המלצה" = "Suggestion";
+"הסרת המלצה" = "Dismiss suggestion";

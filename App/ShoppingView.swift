@@ -137,11 +137,11 @@ struct ShoppingView: View {
         NavigationStack {
             ScrollViewReader { scroll in
                 List(selection: reordering ? nil : $selectedItemIDs) {
-                    if displayItems.isEmpty && !isAdding && !reordering && searchText.isEmpty && allSectionNames.count <= 1 {
+                    if displayItems.isEmpty && store.livingRows.isEmpty && !isAdding && !reordering && searchText.isEmpty && allSectionNames.count <= 1 {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("הרשימה פנויה")
                                 .font(.title3.weight(.semibold))
-                            Text("אפשר להוסיף מוצר או להכין את הקנייה הבאה.")
+                            Text("אפשר להוסיף מוצר בכפתור הפלוס.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -200,6 +200,7 @@ struct ShoppingView: View {
                                     .onMove { source, destination in
                                         store.move(from: source, to: destination, inSection: section)
                                     }
+                                    proposalRows(section)
                                     if isAdding && composerSection == section && !items(in: section).contains(where: { $0.id == addingAfterID }) {
                                         inlineAddRow
                                     }
@@ -223,6 +224,7 @@ struct ShoppingView: View {
                             .onMove { source, destination in
                                 store.move(from: source, to: destination, inSection: nil)
                             }
+                            proposalRows(nil)
                         }
                         .listSectionSeparator(.hidden, edges: .all)
                     }
@@ -539,6 +541,9 @@ struct ShoppingView: View {
             store.cloudSync.start()
             #endif
         }
+        .onChange(of: isAdding || editingNameID != nil || editMode.isEditing || detailItem != nil || showingPreparation) { _, active in
+            store.listInteractionActive = active
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { GroceryDecisionService.shared.schedule(store: store) }
             if phase == .background { presentation.reset() }
@@ -837,11 +842,12 @@ if reordering {
     private var optionsMenu: some View {
         Menu {
             Section {
-                Button("קנייה חדשה", systemImage: "cart.badge.plus") { closeEditor(); presentation.reset(); showingPreparation = true }
+
                 Button("בחירת פריטים", systemImage: "checkmark.circle") {
                     closeEditor(); presentation.reset(); reordering = false; editMode = .active
                 }
                 Menu("ארגון הרשימה", systemImage: "line.3.horizontal.decrease") {
+                    Button("טיוטת קניות", systemImage: "square.and.pencil") { closeEditor(); showingPreparation = true }
                     Button("הצגת פרטי הרשימה", systemImage: "info.circle") { closeEditor(); showingListDetails = true }
                     Button("מקטע חדש", systemImage: "plus.rectangle.on.rectangle") { sectionName = ""; showingNewSection = true }
                     Button("עריכת מקטעים", systemImage: "pencil") { closeEditor(); showingSectionManagement = true }
@@ -892,7 +898,7 @@ if reordering {
         }
     }
 
-    private var sectionNames: [String] { searchText.isEmpty ? allSectionNames : allSectionNames.filter { !items(in: $0).isEmpty } }
+    private var sectionNames: [String] { searchText.isEmpty ? allSectionNames : allSectionNames.filter { !items(in: $0).isEmpty || !proposals($0).isEmpty } }
 
     private var allSectionNames: [String] {
         store.sectionNames
@@ -900,6 +906,73 @@ if reordering {
 
     private func items(in section: String) -> [ShoppingItem] {
         visibleItems.filter { store.section(for: $0) == section }
+    }
+
+    @Environment(\.colorScheme) private var scheme
+
+    private func proposals(_ section: String?) -> [LivingProposal] {
+        guard !editMode.isEditing, placeFilter == "הכול" || placeFilter == "ללא מקום" else { return [] }
+        return store.livingRows.filter { row in
+            (section == nil || section == store.section(for: row.item)) &&
+            (searchText.isEmpty || row.suggestion.product.name.localizedStandardContains(searchText))
+        }
+    }
+
+    private func proposalRows(_ section: String?) -> some View {
+        ForEach(proposals(section)) { row in
+            proposalRow(row)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                .listRowBackground(Theme.canvas)
+                .listRowSeparator(.hidden)
+                .selectionDisabled(true)
+        }
+    }
+
+    private func proposalRow(_ row: LivingProposal) -> some View {
+        let name = row.suggestion.product.name
+        let gold = scheme == .dark ? Color(red: 0.91, green: 0.77, blue: 0.46)
+                                   : Color(red: 0.47, green: 0.34, blue: 0.09)
+        return HStack(spacing: 16) {
+            Button {
+                closeEditor()
+                if let item = store.promote(row, buying: true) {
+                    store.buy(item, undoManager: undoManager)
+                    if hapticsEnabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                }
+            } label: {
+                Circle().stroke(style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    .frame(width: 22, height: 22).frame(width: 24, height: 44)
+                    .contentShape(ShoppingCheckHitTarget())
+            }
+            .accessibilityLabel(Text("המלצה, סימון כנקנה") + Text(" " + name))
+            Button {
+                closeEditor()
+                if let item = store.promote(row) {
+                    editedName = name
+                    originalEditedName = name
+                    editingNameID = item.id
+                    nameFocused = item.id
+                }
+            } label: {
+                HStack {
+                    Text(name).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Text(quantityLabel(row.item.quantity, unit: row.item.unit)).monospacedDigit()
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityValue("המלצה")
+            .accessibilityHint("הוספה ועריכה")
+        }
+        .buttonStyle(.plain).font(.body).foregroundStyle(gold)
+        .contextMenu {
+            Button("הוספה לרשימה", systemImage: "plus") { _ = store.promote(row) }
+            Text(LocalizedStringKey(row.suggestion.reason?.displayText ?? "נקנה בעבר ברשימה הזו"))
+        }
+        .swipeActions {
+            Button(role: .destructive) { store.dismissProposal(row) }
+                label: { Label("הסרת המלצה", systemImage: "trash") }
+        }
     }
 
     private func quantityLabel(_ quantity: Int, unit: String?) -> String {

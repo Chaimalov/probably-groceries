@@ -259,6 +259,16 @@ final class GroceryDecisionService: ObservableObject {
         store.clearDecisionBatches(sponsorID: sponsorID)
     }
 
+    func refreshInBackground(store: ShoppingStore) async {
+        await store.cloudSync.synchronize()
+        guard !Task.isCancelled else { return }
+        schedule(store: store)
+        if let work = task {
+            await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+        }
+        if !Task.isCancelled { await store.cloudSync.synchronize() }
+    }
+
     func schedule(store: ShoppingStore, force: Bool = false) {
         resumedStore = store
         let listID = store.selectedListID
@@ -268,6 +278,8 @@ final class GroceryDecisionService: ObservableObject {
               !ProcessInfo.processInfo.arguments.contains("-ui-testing") else { return }
         let now = Date.now
         guard providerCooldown(for: connection.provider, now: now) == nil else { return }
+        guard force || (!store.listInteractionActive &&
+            LivingProposal.mayRefresh(lastPurchase: store.purchases.first?.purchasedAt, now: now)) else { return }
         guard force || (outcomes[listID]?.retryAt ?? .distantPast) <= now else { return }
         guard force || now.timeIntervalSince(lastRequestAt[listID] ?? .distantPast) >= 60 else { return }
         let context = GroceryDecisionContext(data: store.data, listID: listID, now: now)
@@ -275,6 +287,7 @@ final class GroceryDecisionService: ObservableObject {
               let historyRevision = digest(context, includeSuppressions: false) else { return }
         if !force, let cached = cachedBatch(in: store.data, listID: listID, context: context, now: now),
            (cached.revision == revision || now.timeIntervalSince(cached.generatedAt) < 15 * 60) { return }
+        let previousBatch = store.data.decisionBatches.first { $0.listID == listID }
         let current = generation
         activeListID = listID
         task = Task { [weak self, weak store] in
@@ -309,6 +322,10 @@ final class GroceryDecisionService: ObservableObject {
                 self.lastRequestAt[listID] = .now
                 let usage = GroceryDecisionUsage(defaults: self.defaults)
                 try usage.requireCapacity(at: .now)
+                guard await store.cloudSync.claimRefresh(for: listID),
+                      self.isCurrent(store, listID: listID, revision: revision),
+                      store.data.decisionBatches.first(where: { $0.listID == listID }) == previousBatch else { return }
+                try Task.checkCancellation()
                 started = .now
                 let client = GroceryDecisionClient(session: self.session)
                 let ids = try await client.evaluate(
@@ -331,6 +348,8 @@ final class GroceryDecisionService: ObservableObject {
                     record(.superseded, returnedCount: ids.count)
                     return
                 }
+                guard store.data.decisionBatches.first(where: { $0.listID == listID }) == previousBatch,
+                      force || !store.listInteractionActive else { record(.superseded); return }
                 let saved = store.saveDecisionBatch(GroceryDecisionBatch(listID: listID, revision: revision,
                     generatedAt: .now, provider: connection.provider,
                     sponsor: connection.sponsor.isEmpty ? "שותף ברשימה" : connection.sponsor,

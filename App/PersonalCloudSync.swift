@@ -193,6 +193,29 @@ final class PersonalCloudSync: ObservableObject {
         }
     }
 
+    // Use the existing record type and zone. No modifiedAt field means this
+    // coordination record is never imported as an edit by older clients.
+    func claimRefresh(for list: UUID) async -> Bool {
+        guard let binding = store?.sharedLists.first(where: { $0.listID == list }) else { return true }
+        guard binding.accessible, binding.canWrite != false else { return false }
+        let db = binding.isOwner ? container.privateCloudDatabase : container.sharedCloudDatabase
+        let zone = CKRecordZone.ID(zoneName: binding.zoneName, ownerName: binding.ownerName)
+        let id = CKRecord.ID(recordName: "refresh_\(list.uuidString)", zoneID: zone)
+        do {
+            let record: CKRecord
+            do {
+                record = try await db.record(for: id)
+                if let date = record.modificationDate, Date.now.timeIntervalSince(date) < 180 { return false }
+            } catch let error as CKError where error.code == .unknownItem {
+                record = CKRecord(recordType: "ShoppingEntity", recordID: id)
+            }
+            record["payload"] = Data(UUID().uuidString.utf8) as NSData
+            let result = try await db.modifyRecords(saving: [record], deleting: [],
+                savePolicy: .ifServerRecordUnchanged, atomically: true)
+            return try result.saveResults[id]?.get() != nil
+        } catch { return false }
+    }
+
     private func upload(database: CKDatabase, zoneID: CKRecordZone.ID,
                         remote: [String: (SyncRevision, CKRecord)], keys: Set<String>) async throws {
         guard let store else { return }

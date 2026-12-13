@@ -67,7 +67,8 @@ extension ShoppingDraft {
             guard !updated.items.contains(where: { $0.listID == listID && $0.productID == productID }),
                   !updated.deferrals.contains(where: { $0.listID == listID && $0.productID == productID && ($0.recordedAt ?? .distantPast) >= requestTime }),
                   !updated.purchases.contains(where: { $0.listID == listID && $0.productID == productID && $0.purchasedAt >= requestTime }) else { continue }
-            var item = ShoppingItem(id: entry.id, productID: productID, quantity: max(1, min(9999, entry.quantity)), addedAt: .now, listID: listID)
+            let proposal = updated.proposals(in: listID).first { $0.item.productID == productID }
+            var item = ShoppingItem(id: proposal?.id ?? entry.id, productID: productID, quantity: max(1, min(9999, entry.quantity)), addedAt: .now, listID: listID)
             item.note = entry.note
             item.unit = entry.unit
             item.shoppingPlace = entry.place?.trimmingCharacters(in: .whitespacesAndNewlines)

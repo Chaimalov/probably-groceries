@@ -1,4 +1,4 @@
-"""Distribute the processed CI build to the existing Family external group.
+"""Distribute the processed CI build to all existing beta groups.
 
 Apple may still require beta review. A successful submission is reported as
 pending, never as installable. Reruns preserve group membership and metadata.
@@ -58,11 +58,11 @@ def distribute(version):
     result = get(f'/v1/apps/{app_id}/betaGroups', {'limit': '200'})
     if result.get('links', {}).get('next'):
         raise RuntimeError('Group list is paginated; refusing an incomplete lookup')
-    groups = [g for g in result['data'] if g['attributes']['name'] == 'Family'
-              and not g['attributes']['isInternalGroup']]
-    if len(groups) != 1:
-        raise RuntimeError('Expected one existing Family external group; no access changed')
-    group_id = groups[0]['id']
+    groups = result['data']
+    external = {g['id'] for g in groups if not g['attributes']['isInternalGroup']}
+    if not external:
+        raise RuntimeError('Expected an existing external beta group')
+    required = {g['id'] for g in groups}
     builds = get('/v1/builds', {'filter[app]': app_id,
                               'filter[version]': version})['data']
     if len(builds) != 1 or builds[0]['attributes']['processingState'] != 'VALID':
@@ -79,7 +79,7 @@ def distribute(version):
     # Preserve human-written notes. Supply a neutral focus only when absent.
     localizations = get(f'/v1/builds/{build_id}/betaBuildLocalizations')['data']
     notes = os.environ.get('TESTFLIGHT_TEST_NOTES',
-                           'בדיקת רשימת הקניות, סנכרון משותף, סימון פריטים והווידג׳טים.')
+                           'המלצות בזהב בתוך הרשימה באייפון ובשעון. אפשר לסמן שנקנה, להחליק להסרה או ללחוץ לחיצה ארוכה באייפון להסבר.')
     hebrew = next((x for x in localizations if x['attributes']['locale'] == 'he'), None)
     if hebrew is None:
         write('POST', '/v1/betaBuildLocalizations', {
@@ -98,7 +98,7 @@ def distribute(version):
             'type': 'betaAppReviewSubmissions',
             'relationships': {'build': relation('builds', build_id)}})
 
-    if group_id not in build_groups(build_id):
+    for group_id in sorted(required - build_groups(build_id)):
         # Additive relationship: older builds/testers remain untouched.
         write('POST', f'/v1/betaGroups/{group_id}/relationships/builds',
               [{'type': 'builds', 'id': build_id}])
@@ -109,16 +109,17 @@ def distribute(version):
             'relationships': {'build': relation('builds', build_id)}})
 
     # Verify the association from the build, including on reruns.
-    if group_id not in build_groups(build_id):
-        raise RuntimeError('Family build association was not confirmed')
+    if required - build_groups(build_id):
+        raise RuntimeError('Not all beta group associations were confirmed')
+    print(f'Confirmed {len(groups)} groups ({len(external)} external).')
     attributes = get(f'/v1/builds/{build_id}/buildBetaDetail')['data']['attributes']
     if not attributes['autoNotifyEnabled']:
         raise RuntimeError('Automatic external tester notification was not confirmed')
     state = attributes['externalBuildState']
     if state not in allowed - {'READY_FOR_BETA_SUBMISSION'}:
         raise RuntimeError(f'External submission was not confirmed: {state}')
-    status = ('available to Family testers' if state == 'IN_BETA_TESTING'
-              else f'assigned to Family; Apple external state={state}; automatic notification enabled')
+    status = ('available to all beta groups' if state == 'IN_BETA_TESTING'
+              else f'assigned to all groups; Apple external state={state}; automatic notification enabled')
     summary = f'Build {version}: {status}.\n'
     print(summary, flush=True)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
