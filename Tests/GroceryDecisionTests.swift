@@ -49,7 +49,8 @@ final class GroceryDecisionTests: XCTestCase {
         XCTAssertEqual(data.purchases.count, 2)
         let second = try XCTUnwrap(data.proposals(in: listID).first)
         data.deferrals = [Deferral(productID: second.item.productID, until: .now.addingTimeInterval(3600),
-                                   recordedAt: .now, listID: listID)]
+                                   listID: listID)]
+        data.deferrals[0].recordedAt = .now
         var journal = SyncJournal()
         let key = "decision_\(listID.uuidString)"
         XCTAssertTrue(journal.merge(SyncRevision(key: key, modifiedAt: .now,
